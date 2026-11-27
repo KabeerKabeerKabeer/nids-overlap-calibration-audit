@@ -1,0 +1,186 @@
+{
+  "paper_v2/HIGHLIGHTS.txt": {
+    "bytes": 336,
+    "sha256": "67efd9cd80ef141f4c95c519ae29f7d85529cfe5959872dc4372013b06043416"
+  },
+  "paper_v2/figures/fig01_audit_pipeline.pdf": {
+    "bytes": 50036,
+    "sha256": "6458df9f2f1da18aeae4c8fac1eb2da10ec34cc742df166aea5cebcb3c94c8a4"
+  },
+  "paper_v2/figures/fig01_audit_pipeline.png": {
+    "bytes": 239408,
+    "sha256": "64d73a9fad2d9b331a8222ad96517a573bfc7aaf8cbca29a6c3e93c0ddd996da"
+  },
+  "paper_v2/figures/fig02_common_support_host_leak.pdf": {
+    "bytes": 23725,
+    "sha256": "c0ae77eeaef32c76f2edc5394ef806d1dc761c0f3b81cbd8097c41eb6c8b65d6"
+  },
+  "paper_v2/figures/fig02_common_support_host_leak.png": {
+    "bytes": 202327,
+    "sha256": "41a2cb6d91a526c23db6af02f43666ac867986dc2fbc166d4ca402b7f559bb65"
+  },
+  "paper_v2/figures/fig03_operating_point_and_multialpha.pdf": {
+    "bytes": 32858,
+    "sha256": "797e697771ff659a97982a67d4ebae8cba4e40801705213ffa509807f4453fec"
+  },
+  "paper_v2/figures/fig03_operating_point_and_multialpha.png": {
+    "bytes": 367235,
+    "sha256": "e63345190ba5a26796ac5cc169aabc76571c206efdde23f3f64f3b4cc394c9ff"
+  },
+  "paper_v2/figures/fig04_dose_response_and_confound.pdf": {
+    "bytes": 26720,
+    "sha256": "ff984fd0df64efed8a28752b06de58ce7dd105dc86bd87d873b3c6abeb16560b"
+  },
+  "paper_v2/figures/fig04_dose_response_and_confound.png": {
+    "bytes": 359764,
+    "sha256": "ef1acce1a05931a1078245671f57a0bd4c7e582af520ba31756e8ab70b670527"
+  },
+  "paper_v2/figures/fig05_three_level_granularity.pdf": {
+    "bytes": 21560,
+    "sha256": "eae31b04b6afa86b8b50d353faf1194a56492ddd6265659999d87dc66c0a435c"
+  },
+  "paper_v2/figures/fig05_three_level_granularity.png": {
+    "bytes": 176537,
+    "sha256": "c2473c5745593282afcc773a86f960fdbca2362c7456d5b0b55584576a02663e"
+  },
+  "paper_v2/figures/fig06_conformal_pareto_and_recovery.pdf": {
+    "bytes": 35968,
+    "sha256": "ca7195be4791ca2f7654077dd45c2615fbf0c6b28e7611d0c75f3dde6dccca79"
+  },
+  "paper_v2/figures/fig06_conformal_pareto_and_recovery.png": {
+    "bytes": 396112,
+    "sha256": "34da5cabf7a7d868c43dc36ec006d31196731f2835672774f79fe5f0498b073f"
+  },
+  "paper_v2/figures/fig07_netflow_transfer_and_systems.pdf": {
+    "bytes": 32582,
+    "sha256": "a65d335abf0119ccf3f07177b14f780a16e4187532273c7fc709c33e20b9785a"
+  },
+  "paper_v2/figures/fig07_netflow_transfer_and_systems.png": {
+    "bytes": 168723,
+    "sha256": "e395a0321320557983af2a9adcbdc04bec0956af1ac6fc0fdfae0baa8e6480e4"
+  },
+  "paper_v2/graphical_abstract.pdf": {
+    "bytes": 50411,
+    "sha256": "bf2084be5af27b4cc2795fd295134931e8722e4af5bcb375db395aed7b3318cf"
+  },
+  "paper_v2/graphical_abstract.png": {
+    "bytes": 181870,
+    "sha256": "bf6f98d37f885b6551feb91ccb2e5490efca472cd76e0ee79359895d424595f4"
+  },
+  "paper_v2/main_elsarticle.pdf": {
+    "bytes": 392546,
+    "sha256": "1c9c9cbef82f654f3299ce7c4632fd46329bf6e83ba36bdd8fd25a41ed67e98b"
+  },
+  "paper_v2/main_elsarticle.tex": {
+    "bytes": 93707,
+    "sha256": "a43117299574cf5eb6a8bb78b3092944674a14d0d74dab5396f0eb608d49d293"
+  },
+  "paper_v2/references.bib": {
+    "bytes": 24792,
+    "sha256": "3e1595614cdd0b2df751aed97681efd660c86f78cdce775e42663129d544a9c3"
+  },
+  "results_v2/summary_v21/conformal_per_rep.csv": {
+    "bytes": 2067699,
+    "sha256": "ee9164affaf885b4f1e7493e487e2e097c0656ce67a5adc15c95ed997706c488"
+  },
+  "results_v2/summary_v21/conformal_stacked_summary.csv": {
+    "bytes": 117465,
+    "sha256": "5cb61c3b249943a17e900e60d591a18784bb821b303bad053055c2dc7df7e381"
+  },
+  "results_v2/summary_v21/confound_per_rep.csv": {
+    "bytes": 109687,
+    "sha256": "5e3125e2c40178a41a18d54e82378b2ba318ce7c8b0bd1e7887148714838c00d"
+  },
+  "results_v2/summary_v21/confound_summary.csv": {
+    "bytes": 11440,
+    "sha256": "348facd20c83a11fddb363ba96fb9f3b3ca9136b8388c663453062fe2ffb16e3"
+  },
+  "results_v2/summary_v21/core_bootstrap_episode_sensitivity.csv": {
+    "bytes": 7129,
+    "sha256": "552e030b6ca1dfdce2702d778f57118588c0fe613347cab5ec85f9d6113d0e92"
+  },
+  "results_v2/summary_v21/core_decomposition_per_rep.csv": {
+    "bytes": 834299,
+    "sha256": "68a577f53dd30aee9af3c9c8abd08122a16c653b04c1550d6d4ff83d1a3c3570"
+  },
+  "results_v2/summary_v21/core_decomposition_summary.csv": {
+    "bytes": 42777,
+    "sha256": "0b858a29ddef89ee8be29178b6a647fd3116428dfb9e64f9f41b3e6ba2d5dd5f"
+  },
+  "results_v2/summary_v21/core_hierarchical_bootstrap.csv": {
+    "bytes": 70360,
+    "sha256": "6f5c7e1ab342dcd588794bfdd7266f15cf9476f020ffa37c649324b09e44de35"
+  },
+  "results_v2/summary_v21/dose_per_rep.csv": {
+    "bytes": 39059,
+    "sha256": "38e3acab292576a04061349ae2bdf03559c9a76754e9e46f92242b283153864a"
+  },
+  "results_v2/summary_v21/dose_summary.csv": {
+    "bytes": 12441,
+    "sha256": "6ca51cfc85c7bfbe6e7fcea4032cf6c60cca7d35259629140b52d6cf811a587d"
+  },
+  "results_v2/summary_v21/model_footprints.csv": {
+    "bytes": 1934,
+    "sha256": "c8078d65f9f9e9215ad4eab303d0c80a5aa8e613ace91bb93968334e9c10859a"
+  },
+  "results_v2/summary_v21/multi_alpha_decomposition_summary.csv": {
+    "bytes": 20584,
+    "sha256": "d49eb8d146bdd73ab29bd653ac3c91bfb1004a6cfdc0b1f08e07b7cfb5f0b31c"
+  },
+  "results_v2/summary_v21/multiclass_per_rep.csv": {
+    "bytes": 4811,
+    "sha256": "80ccec758668012bc27fd24798c45f78169fa2b84db8dda38b898aea9e8fb3bf"
+  },
+  "results_v2/summary_v21/multiclass_summary.csv": {
+    "bytes": 1066,
+    "sha256": "115869f7a2885767e459a9a18d665d937e026d42cfd30543bb9722c084d1071b"
+  },
+  "results_v2/summary_v21/netflow_v3_transfer_per_seed.csv": {
+    "bytes": 77008,
+    "sha256": "490e780ac58683491b7fa0205c6bb12f877ec71b25c4b03dd40041924f1ad802"
+  },
+  "results_v2/summary_v21/netflow_v3_transfer_summary.csv": {
+    "bytes": 15374,
+    "sha256": "4d5775c28d1e12e43c7dc6301fa78072eb2d432f04ee4f9a5b7f7c2094f5ac73"
+  },
+  "results_v2/summary_v21/overlap_ledger_per_rep.csv": {
+    "bytes": 13302,
+    "sha256": "5cea7c59356eb7800bdef08903ea8ff17818cdbfcaf06953e01942aed3be8053"
+  },
+  "results_v2/summary_v21/overlap_ledger_summary.csv": {
+    "bytes": 2729,
+    "sha256": "2dc3c60e904694f3cb228951c055092cb7d3663e0d53331b7670cb3aef3b25f4"
+  },
+  "results_v2/summary_v21/overlap_per_rep.csv": {
+    "bytes": 140950,
+    "sha256": "c55e879ba0544d15ba483b30ae471a9e8e8d728e01ab5ecce5431d714404b1a9"
+  },
+  "results_v2/summary_v21/overlap_summary.csv": {
+    "bytes": 34154,
+    "sha256": "8ebba63152bdede5c33bfadbf9494803f7f7f7625923bb0c7e796916089b515c"
+  },
+  "results_v2/summary_v21/per_family_holdout_recovery.csv": {
+    "bytes": 30547,
+    "sha256": "12b4a91ac4a3a97ba1752f3168fc2ac3640badbec2812672e3739cfbbd2ce965"
+  },
+  "results_v2/summary_v21/scale_per_rep.csv": {
+    "bytes": 10123,
+    "sha256": "b5e63ebe1d4ca5acfae7b74d08cacd7fc9791b803b71f6e803783e0ef05c3a25"
+  },
+  "results_v2/summary_v21/scale_summary.csv": {
+    "bytes": 3418,
+    "sha256": "d349a888c50d4ec8fba65bdb555466de35ece89f90e86cb7a304eb66728b8dc0"
+  },
+  "results_v2/summary_v21/systems_per_rep.csv": {
+    "bytes": 131672,
+    "sha256": "9dbaa237e9451c8a2164ef21b0995419cb3bd2a8c3c448f734f2fa9c905b9808"
+  },
+  "results_v2/summary_v21/systems_summary.csv": {
+    "bytes": 7041,
+    "sha256": "37706f8dba07390feec8a72c9472c0f0cffc6eafa15433bd46f93ce144c39e0d"
+  },
+  "results_v2/summary_v21/ton_iot_monolith_autopsy.csv": {
+    "bytes": 59192,
+    "sha256": "3cce02d41eb7bf7bb027eec0388c231be868301403d43529956ba4ed04d12578"
+  }
+}

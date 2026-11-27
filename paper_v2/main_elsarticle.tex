@@ -1,0 +1,713 @@
+\documentclass[5p,times,twocolumn]{elsarticle}
+
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{placeins}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\newtheorem{identity}{Identity}
+\newtheorem{proposition}{Proposition}
+\biboptions{sort&compress}
+\AtBeginDocument{\setlength{\bibsep}{0pt}\renewcommand{\bibfont}{\fontsize{7.5}{8.5}\selectfont}}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\journal{Computers \& Security}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{Why Do NIDS Overlap Audits Disagree? Disentangling Feature-Vector, Near-Duplicate, and Session Leakage from Operating-Point Calibration Across Flow Benchmarks}
+
+\author[fast]{Kabeer Ali\corref{cor1}}
+\ead{kabeerali04@outlook.com}
+\author[fast]{Muneeb Lone\corref{cor1}}
+\ead{muneeblone0000@gmail.com}
+
+\cortext[cor1]{Corresponding authors.}
+\affiliation[fast]{organization={Department of Computer Science, National University of Computer and Emerging Sciences (FAST-NUCES)},
+            city={Islamabad},
+            country={Pakistan}}
+
+\begin{abstract}
+Machine learning--based Network Intrusion Detection Systems (NIDS) routinely report near-perfect benchmark scores, yet published data-leakage audits disagree by an order of magnitude on how severely train--test overlap inflates performance. We resolve this contradiction via a stratum-matched, 10-salt counterfactual audit spanning 2,990 deterministic fits across 2.96 million flows from four domains---100\% CICIDS2017, UNSW-NB15, ToN\_IoT, and cross-testbed NetFlow-v3---and five model families. Five mechanisms explain audit divergence. First, naive deduplication triggers common-support collapse (removing up to 99.0\% of CICIDS2017 \texttt{PORTSCAN} and 97.9\% of ToN\_IoT \texttt{RANSOMWARE}), distorting UNSW-NB15 \texttt{RF/F0} by +4.51\,pp (14.7$\times$ the +0.31\,pp matched overlap effect). Second, zero-contamination non-exact isolation exposes granularity divergence: 10-salt host-block overlap inflates ToN\_IoT \texttt{LGBM} by +6.79\,pp and CICIDS2017 \texttt{RF} by +4.06\,pp, whereas 60-second bursts add +0.01\,pp. Third, exact score--threshold decomposition ($\Delta_{\mathrm{total}} = \Delta_{\mathrm{score}} + \Delta_{\mathrm{thresh}}$) shows benign calibration shifts drive $>100\%$ of UNSW-NB15 \texttt{LR/F0} gains (+9.89\,pp vs.\ -0.75\,pp score) while canceling score shifts to certify $\pm 0.50$\,pp equivalence across 6/6 CICIDS2017 trees. Fourth, 10-salt inference achieves nominal placebo calibration (0/60 cluster-$t$, 2/60 nested) and isolates three ToN\_IoT benign monoliths behind 44.7\% false-positive rate (FPR) spikes. Fifth, Upper-Envelope Composite-Mondrian + exact 10\% deferral (0.92\,ms/1k flows) cuts holdout FPR below 1.0\% across all 15/15 behavioral $F_R$ models (and group FPR $<0.9\%$ on all 30 $F_0/F_R$ models), lifts UNSW-NB15 \texttt{BACKDOOR} capture by +26.3\,pp, and bounds cross-testbed NetFlow-v3 FPR under 100\% Kolmogorov--Smirnov (KS) drift alerts.
+\end{abstract}
+
+\begin{keyword}
+Network Intrusion Detection \sep Data Leakage \sep Operating-Point Calibration \sep Conformal Prediction \sep Cross-Dataset Transfer \sep Benchmark Auditing
+\end{keyword}
+
+\end{frontmatter}
+
+% ==============================================================================
+\section{Introduction}
+% ==============================================================================
+Machine learning (ML) classifiers routinely achieve macro-F1 scores above $0.99$ on benchmark flow-based Network Intrusion Detection System (NIDS) corpora such as CICIDS2017 \cite{sharafaldin2018}, UNSW-NB15 \cite{moustafa2015}, and ToN\_IoT \cite{moustafa2021toniot}, yet Security Operations Centers (SOCs) continue to struggle with alert fatigue, brittle false-positive rates (FPR), and evasive minority-class intrusions \cite{sommer2010,axelsson2000,apruzzese2023,jacobs2022}. The operational bottleneck is dictated by Axelsson's base-rate fallacy \cite{axelsson2000}: on an enterprise link observing $10^6$ benign flows per day, an apparently modest $3.5\%$ FPR generates $35{,}000$ daily false alarms---overwhelming Tier-1 triage queues even when attack recall exceeds $95\%$. Keeping automated false alarms at or below $\alpha = 1\%$ (and ideally $\alpha \le 0.1\%$--$0.5\%$) is therefore the primary operational constraint in deployed NIDS \cite{sommer2010,apruzzese2023}.
+
+Over the past five years, a wave of security-methodology audits has traced much of the gap between benchmark F1 scores and SOC reality to flow-extractor bugs, mislabeled attempted attacks, spurious identifier shortcuts, and train--test data leakage \cite{engelen2021,liu2022,arp2022,lanvin2023,flood2024,kapoor2023,dhooge2023castles,zhang2025}. Despite broad consensus that naive random splitting leaks information across train and test sets, \emph{published empirical audits disagree dramatically on the magnitude of overlap inflation}: several deduplication audits report negligible changes ($<0.5$ percentage points) once exact feature-vector duplicates are removed, whereas others report dramatic performance collapses of $10$--$30$ percentage points \cite{lanvin2023,iwanowski2025,zhang2025,dhooge2020}.
+
+This paper resolves that contradiction. Through a unified, stratum-matched 10-salt counterfactual audit spanning 2,990 deterministic model fits across 2.96 million flows, five model families, and four benchmark suites (including true cross-testbed NetFlow-v3 evaluation), we demonstrate that prior audits diverge because they conflate five distinct, measurable mechanisms:
+\begin{enumerate}
+  \item \textbf{Common-Support Collapse and Topology Collapse:} Naive global deduplication destroys 65\%--99\% of specific attack families, confounding pure overlap memorization with severe class/stratum shift; simultaneously, single-attacker lab topologies (such as CICIDS2017) make host-disjoint splitting impossible for most attack classes.
+  \item \textbf{Overlap Granularity and Clean-Pool Contamination:} Removing exact behavioral duplicates leaves 77\%--100\% of flows leaking through near-duplicate feature proximity, shared host endpoints, or burst windows---and naive mask subtraction inadvertently leaves exact duplicates inside ``clean'' controls unless explicit exclusion invariants are enforced.
+  \item \textbf{Operating-Point Coupling:} Evaluating overlap exclusively at default probability cutoff $\tau = 0.50$ hides how training overlap perturbs benign tail calibration; under SOC target-FPR thresholding ($\alpha \in [0.1\%, 5\%]$), calibration-threshold shifts ($\Delta_{\mathrm{thresh}}$) can dominate, mask, or invert raw score shifts ($\Delta_{\mathrm{score}}$).
+  \item \textbf{Single-Salt Heavy-Tail Volatility and Small-Cluster Resampling:} Conditioning statistical intervals on a single partition split ignores between-salt placement variance of heavy-tailed benign flow monoliths (e.g., three distinct benign monoliths in ToN\_IoT, led by 6,750 identical Modbus flows) and yields severely miscalibrated inference unless paired with multi-salt cluster-$t$ and nested resampling.
+  \item \textbf{Intra-Capture vs.\ Cross-Testbed Calibration Drift:} Even at strictly 0\% train--test overlap, calibrated FPR guarantees break down under group-disjoint holdouts and collapse catastrophically across independent capture networks---requiring deploy-time drift alarms, Upper-Envelope Mondrian bounds, and selective conformal triage.
+\end{enumerate}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig01_audit_pipeline.pdf}
+\caption{Overview of our four-stage counterfactual NIDS leakage audit, exact score--threshold decomposition, 10-salt cluster-$t$ / nested hierarchical bootstrap, and zero-retraining Upper-Envelope Composite-Mondrian + Exact-Cap / Selective Conformal pipeline across 2,990 model fits.}
+\label{fig:pipeline}
+\end{figure*}
+
+To dissect these mechanisms systematically, we formulate five research questions:
+\begin{itemize}
+  \item \textbf{RQ1 (Granularity \& Dose-Response):} Under zero-contamination, stratum-matched replacement ($f \in [0\%, 50\%]$), how do exact feature-vector ($L_1$), mixed-feature multi-radius near-duplicate ($L_2$), host-endpoint ($L_{3a}$), and temporal-burst ($L_{3b}$) overlaps differ across enterprise, hybrid-synthetic, and IoT/IIoT benchmarks?
+  \item \textbf{RQ2 (Confounding Isolation):} How much of the performance gap reported between random splitting and global deduplication arises from common-support distortion rather than overlap memorization?
+  \item \textbf{RQ3 (Operating-Point Coupling \& Multi-Salt Uncertainty):} How does calibrated overlap impact decompose into $\Delta_{\mathrm{score}} + \Delta_{\mathrm{thresh}}$ across $\alpha \in [0.1\%, 5\%]$, and how do salt, seed, and evaluation variance components govern cluster-$t$, Holm--Bonferroni, and TOST equivalence certification?
+  \item \textbf{RQ4 (Holdout Drift, Multi-Monolith Autopsy \& Conformal Recovery):} On strictly overlap-free holdouts, how do heavy-tail benign monoliths distort row- vs.\ group-weighted FPR, and can Upper-Envelope Composite-Mondrian calibration paired with exact-cap or selection-first selective conformal deferral restore operational FPR while recovering minority attack families?
+  \item \textbf{RQ5 (External Cross-Testbed Transfer):} When deploying models across completely independent networks sharing the standardized NetFlow-v3 schema (\texttt{NF-UNSW-NB15-v3} $\leftrightarrow$ \texttt{NF-ToN-IoT-v3}), how reliably do unsupervised KS drift alarms and target-benign conformal refresh bound false alarms versus discriminative ranking collapse?
+\end{itemize}
+
+Figure~\ref{fig:pipeline} illustrates the end-to-end architecture of our investigation. Our key contributions are: (i) a formally verified, zero-contamination stratum-matched counterfactual protocol across 2,990 fits and 2.96M flows (Identity~1, Propositions~1--3); (ii) exact multi-$\alpha$ score--threshold decomposition with a benign-tail sensitivity bound paired with 10-salt $\times$ 2-seed ($M=20$) cluster-$t$, nested hierarchical bootstrap, three-level ANOVA variance decomposition, and strict TOST equivalence; (iii) discovery and 10-salt autopsy of three benign monoliths in ToN\_IoT and CICIDS2017's single-attacker topology collapse; (iv) a zero-retraining Upper-Envelope Composite-Mondrian defense paired with exact-cap tie-broken deferral and inductive selection-first selective conformal calibration, benchmarked for per-family recovery, isolated serialized model footprint, and 4-core CPU throughput; and (v) a 100-fit symmetric cross-testbed NetFlow-v3 evaluation quantifying both the power and boundaries of deploy-time conformal refresh.
+
+% ==============================================================================
+\section{Background and Related Work}
+% ==============================================================================
+
+\subsection{NIDS Benchmark Pathologies and Shortcut Learning}
+Foundational critiques by Sommer and Paxson \cite{sommer2010} and Axelsson \cite{axelsson2000} emphasized that semantic gaps, high evaluation costs, and extreme class imbalance differentiate network intrusion detection from conventional vision or NLP benchmarks. Early work by Tavallaee et al.\ \cite{tavallaee2009} exposed massive exact duplication in KDD'99, spurring NSL-KDD, yet subsequent generations of flow corpora---including UNSW-NB15 \cite{moustafa2015,moustafa2016}, CICIDS2017 \cite{sharafaldin2018}, BoT-IoT \cite{koroniotis2019}, CIC-DDoS2019 \cite{sharafaldin2019}, and ToN\_IoT \cite{moustafa2021toniot,moustafa2023explainable}---retained subtle acquisition artifacts.
+
+Comprehensive forensic audits of CICIDS2017 and CSE-CIC-IDS2018 by Engelen et al.\ \cite{engelen2021}, Liu et al.\ \cite{liu2022}, and Lanvin et al.\ \cite{lanvin2023} documented TCP termination bugs in CICFlowMeter, mislabeled attempted attacks, and duplicate records. Flood et al.\ \cite{flood2024} systematized ``bad design smells'' across modern NIDS corpora, while D'hooge et al.\ \cite{dhooge2023castles} demonstrated that minimalist one- or two-feature rules achieve near-ceiling accuracy on academic cybersecurity benchmarks by exploiting shortcut features \cite{geirhos2020} such as fixed TTL values, initial TCP window sizes, or destination port allocations. Survey work by Ring et al.\ \cite{ring2019}, Jacobs et al.\ \cite{jacobs2022}, and Apruzzese et al.\ \cite{apruzzese2023} underscores that these shortcuts mask catastrophic brittleness when models leave their capture testbed.
+
+\subsection{Data Leakage and Splitting Protocols in Security ML}
+Across ML-based science, Kapoor and Narayanan \cite{kapoor2023} identified preprocessing and split leakage as major drivers of irreproducibility. In computer security, Pendlebury et al.\ \cite{pendlebury2019tesseract} (TESSERACT) and Arp et al.\ \cite{arp2022} established spatial and temporal bias principles, recommending chronological or entity-disjoint partitions alongside deduplication. Recent empirical audits specifically probing NIDS deduplication---including Zhang et al.\ \cite{zhang2025} and Iwanowski et al.\ \cite{iwanowski2025}---confirmed that naive random splits inflate metrics, yet reached starkly different estimates of leakage severity. Critically, none of those studies controlled for stratum-support collapse when dropping duplicates, nor did they isolate exact feature equality from strictly non-exact mixed-feature near-duplicate, host-endpoint, and temporal-burst overlap while holding class-stratum weights mathematically invariant.
+
+\subsection{Operating-Point Calibration, Conformal Prediction, and Selective Triage}
+Evaluating imbalanced classifiers with threshold-invariant ROC curves or default $\tau = 0.50$ cutoffs obscures performance in the low-FPR tail demanded by SOCs \cite{davis2006,saito2015,niculescu2005}. Conformal prediction \cite{vovk2005,lei2018,angelopoulos2023} provides distribution-free, finite-sample coverage guarantees under exchangeability, with extensions to outlier $p$-values \cite{guan2022,bates2023}, non-exchangeable shift \cite{barber2023}, class-conditional / Mondrian stratification \cite{ding2023}, false-positive bounding \cite{zhu2025aclconformal}, and online adaptive conformal risk control \cite{sale2025online}. Parallel work on selective classification \cite{geifman2017} and selection-conditional conformal inference \cite{jin2025jrssb,bao2025jmlr} established that deferring uncertain inputs \emph{after} calibrating a threshold breaks exchangeability on the non-deferred subset unless the selector is fit independently prior to conditional conformal calibration.
+
+In security operations, Jordaney et al.\ \cite{jordaney2017transcend} (TRANSCEND) and Barbero et al.\ \cite{barbero2022transcending} (TRANSCENDENT) pioneered conformal nonconformity rejection for malware concept drift, while online anomaly detectors such as Kitsune \cite{mirsky2018} and CPS-GUARD \cite{catillo2023cpsguard} highlighted the need for lightweight edge-deployable scoring. Very recent 2026 studies by Arepalli et al.\ \cite{arepalli2026conformal} and Althani \cite{althani2026make} apply conformal prediction and class-conditional conformal wrappers directly to NIDS triage and imbalanced anomaly detection. Our work bridges this literature directly to leakage auditing: we prove how operating-point calibration couples tightly to overlap measurements and introduce \emph{Upper-Envelope Composite-Mondrian Calibration} evaluated alongside both exact-cap tie-broken deferral and inductive selection-first selective conformal prediction.
+
+\subsection{Cross-Dataset NetFlow Generalization}
+A persistent limitation of intra-dataset NIDS studies is schema incompatibility across CICFlowMeter, Argus/Bro, and Zeek extractors. Cross-evaluation studies by D'hooge et al.\ \cite{dhooge2020}, Catillo et al.\ \cite{catillo2022}, and Apruzzese et al.\ \cite{apruzzese2022cross} revealed severe performance degradation across distinct capture environments. To enable apples-to-apples cross-testbed evaluation, Sarhan et al.\ \cite{sarhan2022netflow,sarhan2022bdr} introduced standardized NetFlow feature schemas spanning UNSW-NB15, ToN\_IoT, BoT-IoT, and CSE-CIC-IDS2018, recently upgraded to the 53-feature NetFlow-v3 benchmark suite \cite{uq2025nf_unsw_v3,uq2025nf_ton_v3}. Table~\ref{tab:related} positions our work against ten representative studies across all eight methodological dimensions.
+
+\begin{table*}[t]
+\centering
+\caption{Methodological positioning against representative NIDS evaluation, data-leakage, cross-dataset, and conformal-triage studies.}
+\label{tab:related}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccccc}
+\toprule
+Study & Matched & Exact & Near-Dup & Host/Temp & Thresh.\ Decomp. & Multi-Salt & Ext.\ Xfer & Conformal Fix \\
+\midrule
+D'hooge et al.\ (2020) \cite{dhooge2020} & --- & --- & --- & --- & --- & --- & \checkmark & --- \\
+Engelen et al.\ (2021) \cite{engelen2021} & --- & \checkmark & --- & --- & --- & --- & --- & --- \\
+Liu et al.\ (2022) \cite{liu2022} & --- & \checkmark & --- & --- & --- & --- & --- & --- \\
+Arp et al.\ (2022) \cite{arp2022} & --- & \checkmark & --- & \checkmark & --- & --- & --- & --- \\
+Apruzzese et al.\ (2022) \cite{apruzzese2022cross} & --- & --- & --- & --- & --- & --- & \checkmark & --- \\
+Barbero et al.\ (2022) \cite{barbero2022transcending} & --- & --- & --- & --- & --- & --- & --- & \checkmark \\
+Flood et al.\ (2024) \cite{flood2024} & --- & \checkmark & --- & \checkmark & --- & --- & --- & --- \\
+Zhang et al.\ (2025) \cite{zhang2025} & --- & \checkmark & --- & --- & --- & --- & --- & --- \\
+Arepalli et al.\ (2026) \cite{arepalli2026conformal} & --- & --- & --- & --- & --- & --- & --- & \checkmark \\
+Althani (2026) \cite{althani2026make} & --- & --- & --- & --- & --- & --- & --- & \checkmark \\
+\midrule
+\textbf{This Work} & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ==============================================================================
+\section{Formal Methodology and Experimental Protocol}
+% ==============================================================================
+
+\subsection{Cryptographic Disjoint 10-Salt Partitioning}
+For each benchmark, we separate the full feature representation $F_0$ from a reduced behavioral representation $F_R \subset F_0$ that removes transport ports and high-cardinality shortcut fields (ports and initial TCP window bytes in CICIDS2017; TTL and TCP window fields in UNSW-NB15; ports and free-text DNS/SSL/HTTP metadata in ToN\_IoT; ports, TTLs, TCP windows, and DNS query IDs in NetFlow-v3). Every flow's canonical $F_R$ vector (signed zeros normalized to $+0.0$; $\pm\infty$ and missing values mapped to a single NaN sentinel) is hashed via BLAKE2b-128 into an exact feature-vector group key $g_i$. We also audit exact $F_R$ \emph{label-conflict groups} (identical $F_R$ hashes carrying both benign and attack labels): we identify 14 conflicting groups in CICIDS2017, 137 in UNSW-NB15, 13 in ToN\_IoT, 2 in NF-UNSW-NB15-v3, and 526 in NF-ToN-IoT-v3, all kept transparently intact under group-disjoint hashing so holdout splits never leak conflicting labels across boundaries.
+
+To eliminate single-split cherry-picking and achieve proper small-cluster degrees of freedom ($df = S - 1 = 9$), we evaluate $S = 10$ independent deterministic partition salts $\sigma \in \{1, \dots, 10\}$ across all primary core and host/temporal overlap blocks. For each salt $\sigma$, salted group hashes assign unique $F_R$ groups into four disjoint roles: a group-disjoint holdout $H_\sigma$ (20\% of groups on CICIDS2017 and ToN\_IoT; the fixed official 82,332-row testing split on UNSW-NB15, dropping the 10,283 training rows whose $F_R$ hash intersects $H$), a group-disjoint benign calibration pool $Q_\sigma$ (10\% of groups), an audit target $E_\sigma$ (20\% of remaining rows), and a training reservoir $U_\sigma$ (80\% of remaining rows). By deterministic construction (asserted at runtime on every salt):
+\begin{align}
+G(H_\sigma) \cap \bigl(G(Q_\sigma) \cup G(E_\sigma) \cup G(U_\sigma)\bigr) &= \emptyset, \\
+G(Q_\sigma) \cap \bigl(G(E_\sigma) \cup G(U_\sigma)\bigr) &= \emptyset.
+\end{align}
+Within each salt $\sigma$, we execute $K = 2$ independent donor/model seeds ($s \in \{11, 23\}$) for primary core decomposition and conformal evaluation ($S \times K = 20$ replicates per cell), $S = 10$ salts for \texttt{L3a\_host} and \texttt{L3b\_temporal}, and $S = 5$ salts for confounding, dose-response, \texttt{L2} near-duplicate sweeps, training-scale, and multiclass blocks.
+
+\subsection{Zero-Contamination Mixed-Feature Three-Level Overlap Hierarchy}
+A subtle methodological hazard in multi-granularity leakage auditing is \emph{clean-pool contamination}: if an overlap indicator $m_{\mathrm{ov}}$ for near-duplicates or host pairs masks out exact duplicates via $m_{\mathrm{ov}} = m_{\mathrm{shared}} \land (\neg m_{\mathrm{exact}})$, then taking clean candidates as $\neg m_{\mathrm{ov}}$ inadvertently routes all exact $F_R$ duplicates ($m_{\mathrm{exact}} = 1$) into the supposedly clean arms. Furthermore, computing near-duplicate distances solely over numeric columns in \texttt{float32} collapses flows differing only in categorical protocol/state fields onto zero distance. To eliminate both hazards mathematically, every overlap protocol specifies \emph{both} $m_{\mathrm{ov}}$ and an explicit eligibility mask $m_{\mathrm{elig}}$ using strictly features and host/time metadata (zero evaluation labels accessed):
+\begin{enumerate}
+  \item \textbf{Level 1 (\texttt{L1\_exact}):} $m_{\mathrm{ov}}(i) = \mathbf{1}[g_i \in G(E_\sigma)]$, $m_{\mathrm{elig}}(i) = 1$.
+  \item \textbf{Level 2 (\texttt{L2\_neardup}, Mixed-Feature \texttt{float64} Multi-Radius \& Metric Cross-Check):} We transform every $F_R$ flow via $\operatorname{sign}(x)\ln(1+|x|)$ standardization on numeric features concatenated with one-hot encoded categorical protocol/state/service indicators (fit on a stratified random 200k sample of $U_\sigma$ to avoid row-order bias). Using exact \texttt{float64} BLAS GEMM screening followed by top-8 exact chord ($1 - \cos = \frac{1}{2}\|\hat{u} - \hat{e}\|_2^2$) and exact Euclidean ($\ell_2$) refinement against up to 20,000 stratified unique $E_\sigma$ anchors, exact-zero distance collisions stay strictly below 0.041\% across all three datasets with strictly monotonic quantiles ($t_{0.02} < t_{0.05} < t_{0.15} < t_{0.50}$). We sweep cosine proximity $q \in \{0.02, 0.05, 0.15\}$ and cross-check Euclidean $\ell_2$ at $q = 0.15$ across \emph{all three} benchmarks (including CICIDS2017), enforcing a far-half clean separation margin:
+  \begin{align}
+    m_{\mathrm{ov}} &= (\neg m_{\mathrm{exact}}) \land (d \le t_q), \\
+    m_{\mathrm{elig}} &= m_{\mathrm{ov}} \lor \bigl((\neg m_{\mathrm{exact}}) \land (d \ge t_{0.50}) \land (\neg m_{\mathrm{ov}})\bigr).
+  \end{align}
+  \item \textbf{Level 3a (\texttt{L3a\_host}, 10-Salt Host-Block Partitioned):} Assigning 20\% of unique hashed $(\text{Src IP}, \text{Dst IP})$ host pairs 50/50 between $E_{\mathrm{host}}$ and $U_{\mathrm{host}}$ while placing 80\% of host pairs strictly inside $U_{\mathrm{host}}$ prevents host-pair exhaustion under random row sampling. We set $m_{\mathrm{elig}} = \neg m_{\mathrm{exact}}$ and $m_{\mathrm{ov}} = (\neg m_{\mathrm{exact}}) \land \mathbf{1}[\text{pair}_i \in \text{Pairs}(E_{\mathrm{host}})]$.
+  \item \textbf{Level 3b (\texttt{L3b\_temporal}, 10-Salt 60-Second Burst Partitioned):} On timestamped CICIDS2017, partitioning 20\% of chronological 60-second capture blocks 50/50 between $E_{\mathrm{temp}}$ and $U_{\mathrm{temp}}$ while retaining 80\% of blocks cleanly in $U_{\mathrm{temp}}$ (with $m_{\mathrm{elig}} = \neg m_{\mathrm{exact}}$) isolates strictly non-exact same-burst temporal overlap while preserving all 16 attack families.
+\end{enumerate}
+
+\subsection{Stratum-Matched Replacement and Formal Invariants}
+Within each joint $(\text{family}, \text{stratum})$ cell $s$, let $U_s^{\mathrm{elig}} = \{i \in U_s : m_{\mathrm{elig}}(i) = 1\}$ partition into clean indices $N_s = \{i \in U_s^{\mathrm{elig}} : m_{\mathrm{ov}}(i) = 0\}$ and overlap donors $O_s = \{i \in U_s^{\mathrm{elig}} : m_{\mathrm{ov}}(i) = 1\}$. Using capacity $c_s = \lfloor |N_s| / (1 + f_{\max}) \rfloor$ ($f_{\max} = 0.50$, excluding degenerate cells with $|N_s| < 2$ or clamping $k_s = 0$ when $n_s = |N_s|$) and largest-remainder allocation to cap $N = 40{,}000$, we construct three matched arms $(C, P, O)$ sharing an identical clean core $K_s$ of size $n_s - k_s$, where $k_s = \min(\lfloor f n_s \rfloor, |O_s|, |N_s| - n_s)$, completed with disjoint clean batches for clean placebo $C$ and clean baseline $P$, and overlapping donors for $O$.
+
+\begin{proposition}[Stratum-Support Invariance and Contamination-Free Disjointness]
+\label{prop:matched}
+Under the allocation above, whenever $|N_s| \ge 2$ for active cells (and $k_s = 0$ on singleton cells $|N_s| = 1$), all three arms $(C, P, O)$ satisfy: (i) identical total size $\sum_s n_s$ and identical stratum counts $n_s$ across every cell $s$; (ii) pairwise disjoint replacement subsets ($C_s \setminus K_s$, $P_s \setminus K_s$, $O_s \setminus K_s$ mutually disjoint); and (iii) whenever $m_{\mathrm{elig}} \subseteq \neg m_{\mathrm{exact}}$, every arm $A \in \{C, P, O\}$ has strictly zero Level~1 exact $F_R$ overlap with $E$, while $C$ and $P$ have strictly zero target-level overlap ($m_{\mathrm{ov}}(i) = 0\ \forall i \in C \cup P$).
+\end{proposition}
+\begin{proof}
+Condition (i) follows directly because each arm concatenates $K_s$ (size $n_s - k_s$) with a disjoint slice of size $k_s$ within each stratum $s$. Since $k_s \le |N_s| - n_s$ implies $n_s + k_s \le |N_s|$ (holding trivially with $k_s = 0$ when $|N_s| = 1$) and $k_s \le |O_s|$, all three slices lie inside non-overlapping index ranges of $N_s$ and $O_s$, establishing (ii). Filtering $U_s \to U_s^{\mathrm{elig}}$ prior to splitting guarantees $A \subseteq U^{\mathrm{elig}} \subseteq \neg m_{\mathrm{exact}}$ and $C, P \subseteq N \subseteq \neg m_{\mathrm{ov}}$, establishing (iii).
+\end{proof}
+
+To isolate confounding (RQ2), we compare matched $(P, O)$ against two uncontrolled protocols on $U$: \texttt{RANDOM} (stratified sampling retaining natural overlap) and \texttt{NAIVE\_DEDUP} (dropping all duplicate $F_R$ hashes in $U$ before sampling).
+
+\subsection{Exact Multi-$\alpha$ Score-vs-Threshold Decomposition and Tail Coupling}
+Let $s_A(x), s_P(x) \in [0, 1]$ denote predicted attack probabilities from arms $A \in \{O, C\}$ and $P$, and let $\tau_A(\alpha), \tau_P(\alpha)$ denote independent benign calibration thresholds estimated on $Q_0 = \{i \in Q : y_i = 0\}$ as the order statistic guaranteeing empirical $\text{FPR}_{Q_0} \le \alpha$ for $\alpha \in \{0.001, 0.005, 0.01, 0.02, 0.05\}$.
+
+\begin{identity}[Exact Additive Score--Threshold Decomposition]
+\label{id:decomp}
+For any thresholded evaluation functional $M(s, \tau)$ (including binary macro-F1), the total calibrated contrast $\Delta_{\mathrm{total}}(\alpha) = M(s_A, \tau_A(\alpha)) - M(s_P, \tau_P(\alpha))$ admits the exact telescoping identity (verified to $<10^{-12}$ across all fits):
+\begin{equation}
+\begin{split}
+\Delta_{\mathrm{total}}(\alpha)
+  &= \underbrace{M(s_A, \tau_P(\alpha)) - M(s_P, \tau_P(\alpha))}_{\Delta_{\mathrm{score}}(\alpha) \text{ (fixed } \tau_P\text{)}} \\
+  &\quad + \underbrace{M(s_A, \tau_A(\alpha)) - M(s_A, \tau_P(\alpha))}_{\Delta_{\mathrm{thresh}}(\alpha) \text{ (calibration shift)}}.
+\end{split}
+\label{eq:decomp}
+\end{equation}
+\end{identity}
+
+While Identity~\ref{id:decomp} is algebraic, the mechanism that makes $\Delta_{\mathrm{thresh}}(\alpha)$ overwhelm or invert $\Delta_{\mathrm{score}}(\alpha)$ is governed by the local benign score density around the $(1-\alpha)$-quantile on $Q_0$:
+
+\begin{proposition}[Benign-Tail Calibration Coupling and Sign-Reversal Bound]
+\label{prop:coupling}
+Let $F_{Q_0,P}$ and $F_{Q_0,A}$ denote smooth benign score CDFs on $Q_0$ with positive density $f_{Q_0}(\tau_P) = F'_{Q_0,P}(\tau_P) > 0$ at $\tau_P = F_{Q_0,P}^{-1}(1-\alpha)$, and suppose overlap perturbs benign tail probabilities locally by $\delta_0(\tau_P) = F_{Q_0,P}(\tau_P) - F_{Q_0,A}(\tau_P)$. If $M(s_A, \tau)$ is continuously differentiable in $\tau$ near $\tau_P$ with slope $M'_\tau = \partial_\tau M(s_A, \tau_P)$, then to first order in $\delta_0$:
+\begin{equation}
+\Delta_{\mathrm{thresh}}(\alpha) = \frac{M'_\tau \cdot \delta_0(\tau_P)}{f_{Q_0}(\tau_P)} + o(|\delta_0|).
+\label{eq:tail_coupling}
+\end{equation}
+Consequently, sign reversal ($\operatorname{sign}(\Delta_{\mathrm{total}}) \ne \operatorname{sign}(\Delta_{\mathrm{score}})$) occurs whenever $M'_\tau \delta_0(\tau_P)$ opposes $\Delta_{\mathrm{score}}$ and $|M'_\tau \delta_0(\tau_P)| > f_{Q_0}(\tau_P)\,|\Delta_{\mathrm{score}}|$.
+\end{proposition}
+\begin{proof}
+By definition $F_{Q_0,A}(\tau_A) = 1 - \alpha = F_{Q_0,P}(\tau_P)$. First-order Taylor expansion of $F_{Q_0,A}(\tau_A)$ around $\tau_P$ gives $F_{Q_0,A}(\tau_P) + f_{Q_0}(\tau_P)(\tau_A - \tau_P) + o(|\tau_A - \tau_P|) = F_{Q_0,P}(\tau_P)$, whence $\tau_A - \tau_P = \delta_0(\tau_P) / f_{Q_0}(\tau_P) + o(|\delta_0|)$. Expanding $M(s_A, \tau_A) - M(s_A, \tau_P) = M'_\tau(\tau_A - \tau_P) + o(|\tau_A - \tau_P|)$ yields Eq.~\eqref{eq:tail_coupling}; combining with Identity~\ref{id:decomp} establishes the sign-reversal inequality.
+\end{proof}
+Proposition~\ref{prop:coupling} explains why linear and neural models with flat, sparse benign score tails ($f_{Q_0}(\tau_P) \ll 1$) suffer dramatic threshold-driven jumps at $\alpha = 1\%$ even when their raw score shift $\Delta_{\mathrm{score}}$ is negative. We compare Identity~\ref{id:decomp} against default $\tau = 0.50$, validation-F1 optimal $\tau_{F_1^*}$, Average Precision (AP), and partial AUC at $\text{FPR} \le 1\%$ \cite{davis2006,saito2015}.
+
+\subsection{10-Salt Cluster-$t$, Nested Hierarchical Bootstrap, ANOVA, and TOST}
+Standard single-stage evaluation resampling holds trained models and splits fixed, understating training and partition variance \cite{efron1994,field2007,demsar2006}, while unstratified resampling over skewed host clusters injects artificial over-dispersion. Crucially, standard percentile bootstraps with only 5 clusters remain slightly anti-conservative on finite samples \cite{cameron2008}. We therefore expand primary replication to $S = 10$ independent partition salts ($df = S - 1 = 9$) and pair three complementary inference engines:
+\begin{itemize}
+  \item \textbf{Studentized Cluster-$t$ \& Rademacher Wild Cluster Bootstrap-$t$ \cite{cameron2008}:} Treating the $S = 10$ salt means $\bar{d}_1, \dots, \bar{d}_{10}$ as independent cluster observations, we compute exact small-sample $t_9$ confidence intervals and $p$-values alongside 5,000-draw Rademacher ($\pm 1$) wild cluster bootstrap-$t$ $p$-values.
+  \item \textbf{Nested Two-Stage Hierarchical Block Bootstrap ($B = 5{,}000$ draws):} Stage~1 resamples the $S = 10$ salts and nested $K = 2$ donor/model seeds; Stage~2 resamples unique $F_R$ groups within each attack family via multinomial draws so class prevalence stays stable while duplicate clustering is preserved (cross-checked via unstratified 5-minute \texttt{\_episode} sensitivity).
+  \item \textbf{Three-Level ANOVA \& Strict TOST + Multiple-Testing Control:} We report exact within-replicate evaluation SD $\hat{\sigma}_{\mathrm{eval}}$, within-salt seed SD $\hat{\sigma}_{\mathrm{seed}}$, and bias-corrected between-salt SD $\hat{\sigma}_{\mathrm{salt}} = \sqrt{\max(0, \operatorname{Var}_s(\bar{d}_s) - \hat{\sigma}_{\mathrm{seed}}^2 / K)}$. Practical equivalence via Two One-Sided Tests (TOST) \cite{schuirmann1987,lakens2017tost} at $\delta_1 = \pm 0.50$\,pp and $\delta_2 = \pm 1.00$\,pp is certified \emph{strictly} only when \emph{both} the nested 90\% CI and the cluster-$t_9$ 90\% CI lie inside $[-\delta, +\delta]$. Family-wise error rate across all 30 primary $O-P$ tests is controlled via Holm--Bonferroni \cite{holm1979} (reported for both cluster-$t$ and nested bootstrap), with Benjamini--Hochberg FDR \cite{benjamini1995} across all secondary contrasts.
+\end{itemize}
+
+\subsection{Upper-Envelope Mondrian Calibration and Selective Conformal Triage}
+To stabilize holdout FPR without retraining classifier weights, we evaluate four post-hoc conformal calibrators on benign calibration pool $Q_0$ using strictly behavioral metadata (zero IPs or ports): (1) \emph{Global} conformal threshold $\tau_{\mathrm{glob}}^{\mathrm{conf}}$; (2) \emph{Protocol-Mondrian} by IP protocol; (3) standard \emph{Composite-Mondrian} over fine behavioral states---(\texttt{proto}, \texttt{conn\_state}) on ToN\_IoT, (\texttt{proto}, \texttt{state}, \texttt{service}) on UNSW-NB15, and (\texttt{Protocol}, 5-bit TCP flag profile) on CICIDS2017 and NetFlow-v3---with finite-sample conformal quantile $\tau_{\mathrm{comp}}^{(g)} = s_{(k_g)}$, $k_g = \min(n_g, \lceil (n_g + 1)(1 - \alpha) \rceil)$ for $n_g \ge 100$ and hierarchical backoff; and (4) our \emph{Upper-Envelope (Safety-Capped) Composite-Mondrian} rule:
+\begin{equation}
+\tau_{\mathrm{safe}}^{(g)} = \max\bigl(\tau_{\mathrm{glob}}^{\mathrm{conf}},\; \tau_{\mathrm{comp}}^{(g)}\bigr).
+\label{eq:upper_env}
+\end{equation}
+Eq.~\eqref{eq:upper_env} eliminates a critical failure mode of standard Mondrian calibration: when an infrequent behavioral stratum exhibits lower calibration scores in $Q_{0,g}$ than the global benign tail, $\tau_{\mathrm{comp}}^{(g)} < \tau_{\mathrm{glob}}^{\mathrm{conf}}$ exposes that stratum to catastrophic false-alarm floods if an unseen benign monolith arrives at test time.
+
+We pair Eq.~\eqref{eq:upper_env} with two unlabeled triage deferral mechanisms alongside an unsupervised two-sample Kolmogorov--Smirnov (KS) score-drift alarm ($D \ge 0.10$, $p < 10^{-3}$):
+\begin{enumerate}
+  \item \textbf{Exact-Cap Deterministic Tie-Broken Logit-Margin Deferral:} Ranks target flows by decision margin $m_i = |\operatorname{logit}(s(x_i)) - \operatorname{logit}(\tau_{\mathrm{safe}}^{(g(x_i))})|$ with deterministic hashed tie-breaking so the realized deferral rate satisfies $|r_{\mathrm{real}} - b| \le 1/n$ even under flat tree probabilities (zero budget overruns).
+  \item \textbf{Inductive Selection-First Selective Conformal Calibration \cite{geifman2017,jin2025jrssb,bao2025jmlr}:} Splits $Q$ 50/50 by $F_R$ group into $Q_1$ (fits the margin-cutoff selector $\hat{S}(x) \in \{0, 1\}$ for budget $b$) and $Q_2$ (calibrates $\tau_{\mathrm{sel}}^{(g)}$ strictly on \emph{accepted} benign flows $\{i \in Q_{2,0} : \hat{S}(x_i) = 1\}$), restoring formal conditional exchangeability on automated decisions.
+\end{enumerate}
+
+\begin{proposition}[Upper-Envelope Guarantee, Multi-Monolith Breakdown, and Selective Conformal Exchangeability]
+\label{prop:monolith}
+Let $H_0$ denote holdout benign flows partitioned into behavioral strata $g$.
+\begin{enumerate}
+  \item[(i)] \textbf{Upper-Envelope Dominance:} If test flows within stratum $g$ are exchangeable with $Q_{0,g}$ ($|Q_{0,g}| = n_g$), then $\tau_{\mathrm{safe}}^{(g)} = \max(\tau_{\mathrm{glob}}^{\mathrm{conf}}, \tau_{\mathrm{comp}}^{(g)})$ satisfies $\mathbb{E}[\mathrm{FPR}_g(\tau_{\mathrm{safe}}^{(g)})] \le \mathbb{E}[\mathrm{FPR}_g(\tau_{\mathrm{comp}}^{(g)})] \le \alpha$ while guaranteeing $\mathrm{FPR}_g(\tau_{\mathrm{safe}}^{(g)}) \le \mathrm{FPR}_g(\tau_{\mathrm{glob}}^{\mathrm{conf}})$ pointwise on every flow.
+  \item[(ii)] \textbf{Multi-Monolith Row-vs-Group Divergence:} Under group-disjoint splitting, if $K$ distinct unseen benign $F_R$ monoliths of multiplicities $M_1, \dots, M_K \gg 1$ land in $H_0$ and score above $\tau$, then unique-vector group-weighted FPR ($\mathrm{FPR}_{\mathrm{group}}$) shifts by at most $K / |G(H_0)|$, whereas row-weighted volume FPR ($\mathrm{FPR}_{\mathrm{row}}$) inflates by up to $\bigl(\sum_{j=1}^K M_j\bigr) / |H_0|$.
+  \item[(iii)] \textbf{Selection-First Conditional Coverage:} Post-hoc deferral using a threshold fit on all of $Q_0$ does not preserve exchangeability on $\{X : \hat{S}(X) = 1\}$; conversely, fitting $\hat{S}$ on $Q_1$ and calibrating $\tau_{\mathrm{sel}}$ on accepted benigns $Q_{2,0}^{\mathrm{acc}} = \{i \in Q_{2,0} : \hat{S}(X_i) = 1\}$ preserves conditional exchangeability with accepted test benigns $H_0^{\mathrm{acc}}$, yielding $\mathbb{E}[\mathrm{FPR}_{\mathrm{auto}} \mid \hat{S}(X) = 1] \le \alpha$ \cite{jin2025jrssb,bao2025jmlr,sale2025online}.
+\end{enumerate}
+\end{proposition}
+\begin{proof}
+For (i), monotonicity of the indicator $\mathbf{1}[s(x) > \tau]$ in $\tau$ together with $\tau_{\mathrm{safe}}^{(g)} \ge \tau_{\mathrm{comp}}^{(g)}$ and $\tau_{\mathrm{safe}}^{(g)} \ge \tau_{\mathrm{glob}}^{\mathrm{conf}}$ immediately yields pointwise dominance and inherits the split-conformal Mondrian bound $\mathbb{E}[\mathrm{FPR}_g(\tau_{\mathrm{comp}}^{(g)})] \le \alpha$ \cite{vovk2005,lei2018,angelopoulos2023}. For (ii), $\mathrm{FPR}_{\mathrm{group}}$ assigns weight $1/|G(H_0)|$ to each distinct $F_R$ vector regardless of multiplicity, bounding the shift of $K$ monoliths by $K/|G(H_0)|$ while adding $\sum_{j=1}^K M_j$ row false alarms. For (iii), because $\hat{S}$ depends strictly on $Q_1 \perp (Q_2, H)$, conditioning on the event $\hat{S}(X) = 1$ retains exchangeability across $Q_{2,0}^{\mathrm{acc}} \cup H_0^{\mathrm{acc}}$, so the split-conformal quantile over $Q_{2,0}^{\mathrm{acc}}$ bounds conditional automated FPR at $\alpha$.
+\end{proof}
+
+% ==============================================================================
+\section{Benchmarks, Structural Audit, and Topology Collapse}
+% ==============================================================================
+We evaluate five diverse model families---\texttt{LR} (L2-regularized), \texttt{RF} (100 trees, max depth 20) \cite{breiman2001}, \texttt{HGB}, \texttt{LGBM} \cite{ke2017lightgbm}, and \texttt{MLP} (128--64 ReLU with early stopping) \cite{pedregosa2011}---across the four benchmark suites detailed in Table~\ref{tab:benchmarks}. All 2,990 fits executed deterministically on a single 4-core consumer workstation (Intel Core i7-10510U, 16\,GB RAM) in a pinned Python~3.12 environment verified by 22 automated \texttt{pytest} invariants.
+
+\begin{table*}[t]
+\centering
+\caption{Benchmark corpora (2.96M total retained flows), feature representations ($F_0 / F_R$), exact $F_R$ label-conflict groups, host/temporal session units, and worst-case exact $F_R$ common-support collapse on reservoir $U$ vs.\ audit $E$.}
+\label{tab:benchmarks}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrcll}
+\toprule
+Dataset & Source Rows & Retained Rows & $F_0 / F_R$ & Conflict Grps & Session / Split Unit & Worst-Case Exact $F_R$ Collapse / Role \\
+\midrule
+CICIDS2017 (100\%) & 2,099,976 & 2,099,976 & 84 / 80 & 14 & 62,107 pairs / 2,454 60s blks & PORTSCAN (99.0\%) \\
+UNSW-NB15 & 257,673 & 247,390 & 42 / 38 & 137 & Official train/test & GENERIC (88.4\%) \\
+ToN\_IoT & 211,043 & 211,043 & 40 / 31 & 13 & 1,026 host pairs & RANSOMWARE (97.9\%) \\
+\midrule
+NF-UNSW-NB15-v3 (Ext.) & 2,365,424 & 199,736 & 49 / 42 & 2 & Standardized NetFlow-v3 & Cross-testbed (10.6\% att.) \\
+NF-ToN-IoT-v3 (Ext.) & 27,520,260 & 199,956 & 49 / 42 & 526 & Standardized NetFlow-v3 & Cross-testbed (42.8\% att.) \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig02_common_support_host_leak.pdf}
+\caption{Structural leakage audit across 2.56M core flows: (a) universal common-support collapse under exact $F_R$ deduplication; (b) 77\%--100\% residual non-exact host-endpoint overlap persisting even when exact $F_R$ duplication is near zero.}
+\label{fig:support}
+\end{figure*}
+
+Figure~\ref{fig:support} and our forensic corpus audit uncover three structural pathologies that invalidate naive leakage experiments:
+\begin{enumerate}
+  \item \textbf{Universal Common-Support Collapse:} Exact $F_R$ deduplication removes 98.96\% of CICIDS2017 \texttt{PORTSCAN}, 97.86\% of ToN\_IoT \texttt{RANSOMWARE} (leaving only 174 clean flows in $U$), 90.12\% of ToN\_IoT \texttt{BACKDOOR}, and 88.42\% of UNSW-NB15 \texttt{GENERIC}. Global deduplication therefore changes training class priors dramatically before a single classifier is fit.
+  \item \textbf{Single-Attacker Topology Collapse in CICIDS2017:} Even when exact $F_R$ duplication is below 1\%, families such as CICIDS2017 \texttt{DOS HULK}, \texttt{DDOS}, \texttt{BOTNET}, and \texttt{DOS SLOWHTTPTEST} exhibit \textbf{100.0\% shared host-pair overlap} between $U$ and $E$ because CICIDS2017 launches each day's attack from one attacker IP against one victim IP. Consequently, under host-block partitioning (\texttt{L3a\_host}), although 13.6/16 families have non-zero clean support ($n>0$), on average only \textbf{2.7/16 families} possess active host-overlapping donor strata ($k>0$). By contrast, our 60-second temporal-block protocol (\texttt{L3b\_temporal}) preserves \textbf{16.0/16 families} (10.6/16 active), while ToN\_IoT's richer 1,026-host-pair topology preserves \textbf{10.0/10 families} (9.3/10 active) under \texttt{L3a\_host}.
+  \item \textbf{Multi-Monolith Benign Tail in ToN\_IoT:} Expanding to 10 partition salts uncovers not one but \emph{three} heavy-tailed benign $F_R$ monoliths in ToN\_IoT: \texttt{tcp|OTH} (\texttt{b7a096804c00}, \textbf{6,750 identical Modbus heartbeats}, 13.5\% of all benign traffic), \texttt{udp|S0} (\textbf{1,390 identical flows}), and \texttt{udp|OTH} (\textbf{373 identical flows}). Whenever a single-salt split routes these monoliths into holdout $H$, row-weighted FPR spikes catastrophically while group-weighted FPR remains calm (Section~\ref{sec:monolith}).
+\end{enumerate}
+
+% ==============================================================================
+\section{Results: Granularity, Confounding, and Calibration Coupling (RQ1--RQ3)}
+% ==============================================================================
+
+\subsection{10-Salt Operating-Point Coupling, Cluster-$t$ Inference, and TOST}
+Table~\ref{tab:core} presents the complete 10-salt $\times$ 2-seed ($M = 20$) exact score--threshold decomposition (Eq.~\eqref{eq:decomp}) for \textbf{both $F_0$ and $F_R$} across all three core benchmarks and five model families, while Figure~\ref{fig:decomp} visualizes both the canonical $\alpha = 1\%$ waterfall and the continuous multi-$\alpha$ curve ($\alpha \in [0.1\%, 5\%]$). Three sharply distinct domain regimes emerge:
+
+\begin{itemize}
+  \item \textbf{CICIDS2017 (100\% Corpus — Certified $\pm 0.50$\,pp Practical Equivalence on All Tree Ensembles):} Across all six tree-ensemble configurations (\texttt{RF}, \texttt{HGB}, \texttt{LGBM} on both $F_0$ and $F_R$), small positive score gains ($+0.05$ to $+0.26$\,pp) are almost completely offset by opposite-sign threshold tightening ($\Delta_{\mathrm{thresh}} = -0.04$ to $-0.31$\,pp), driving calibrated $\Delta_{\mathrm{total}}$ to $-0.05$ to $+0.02$\,pp. Both our nested hierarchical bootstrap and our conservative 10-salt cluster-$t_9$ test certify \textbf{strict $\pm 0.50$\,pp SOC practical equivalence} on all 6/6 tree configurations (e.g., \texttt{RF/FR}: +0.00\,pp, 95\% CI $[-0.14, +0.15]$, $p_t = 0.966$). Conversely, \texttt{MLP/F0} exhibits a nonzero calibrated gain (+0.73\,pp, Holm-adjusted nested $p = 0.020$), and on \texttt{MLP/FR} threshold shift (+0.30\,pp) flips a negative default shift (-0.22\,pp) positive (+0.39\,pp).
+  \item \textbf{UNSW-NB15 (Pure Threshold-Coupled Amplification and Sign Reversal):} Confirming Proposition~\ref{prop:coupling}, UNSW-NB15 exposes extreme operating-point coupling. On \texttt{LR/F0}, calibrated macro-F1 jumps by \textbf{+9.15\,pp} (nested 95\% CI $[+2.29, +19.42]$, wild bootstrap-$t$ $p = 0.047$), yet \textbf{$>100\%$ of that gain comes from calibration-threshold shift} ($\Delta_{\mathrm{thresh}} = +9.89$\,pp against a \emph{negative} score shift $\Delta_{\mathrm{score}} = -0.75$\,pp!). Notably, across the 10 salts this threshold-driven inflation is heavily right-skewed (salt median +3.16\,pp, $\hat{\sigma}_{\mathrm{salt}} = 15.07$\,pp), which widens the symmetric $t_9$ test ($p_{t_9} = 0.090$) relative to the nested Holm test ($p = 0.012$)---directly reflecting intermittent sparse-tail collapses predicted by Proposition~\ref{prop:coupling}. The identical $>100\%$ threshold-driven sign reversal repeats on \texttt{LR/FR} ($\Delta_{\mathrm{total}} = +3.98$\,pp $= -0.72 +4.69$\,pp), \texttt{MLP/F0} (+6.85\,pp $= -0.31 +7.16$\,pp), and \texttt{MLP/FR} (+4.90\,pp $= -1.80 +6.70$\,pp). On \texttt{HGB/F0}, calibrated thresholding reverses positive default $\tau = 0.50$ (+0.31\,pp) into a significant -1.05\,pp drop ($p_t = 0.013$). Meanwhile, \texttt{RF/FR} certifies $\pm 1.00$\,pp practical equivalence (-0.10\,pp).
+  \item \textbf{ToN\_IoT (Genuine Score-Driven Memorization Across All $\alpha$ Regimes):} Modern IoT/IIoT telemetry exhibits genuine, score-driven memorization across both $F_0$ and $F_R$ on all tree ensembles: \texttt{LGBM/F0} surges by \textbf{+8.00\,pp} ($\Delta_{\mathrm{score}} = +7.95$\,pp, $p_t = 0.001$, analytical Holm $p = 0.038$), \texttt{RF/F0} by +6.52\,pp (analytical Holm $p = 0.038$), \texttt{RF/FR} by \textbf{+7.27\,pp} (95\% CI $[+2.67, +12.05]$, $p_t = 0.003$), \texttt{LGBM/FR} by +7.39\,pp, \texttt{HGB/FR} by +5.69\,pp, and \texttt{MLP/F0} by +8.07\,pp. Figure~\ref{fig:decomp}(d--f) confirms that this regime separation persists across $\alpha \in [0.1\%, 5\%]$.
+\end{itemize}
+
+\textbf{Variance Decomposition, Placebo Calibration, Multiple Testing, and Holdout $H$ Spillover:} Table~\ref{tab:core} reveals why single-salt audits fail: on UNSW \texttt{LR/F0}, between-salt partition SD ($\hat{\sigma}_{\mathrm{salt}} = 15.07$\,pp) exceeds evaluation-cluster SD ($\hat{\sigma}_{\mathrm{eval}} = 0.22$\,pp) by \textbf{67$\times$}! Across all 60 clean zero-overlap placebo contrasts ($C - P$, spanning all three datasets, five models, both representations, and both $E$/$H$ roles), our 10-salt Cameron--Gelbach--Miller cluster-$t_9$ test achieves \textbf{0/60 (0.0\%)} false positives and our nested family-stratified bootstrap achieves \textbf{2/60 (3.3\%)}---with \textbf{0/20} on UNSW-NB15 and \textbf{0/20} on ToN\_IoT (2/20 on CICIDS2017)---confirming nominal 5\% type-I control. Across the 30 primary $O-P$ Audit~$E$ contrasts, \textbf{6/30} pass strict dual-criterion $\pm 0.50$\,pp TOST (11/30 at $\pm 1.00$\,pp), \textbf{11/30} survive nested Holm--Bonferroni FWER ($p < 0.05$), and 10/30 pass conservative cluster-$t_9$ ($p_t < 0.05$, with 2/30 surviving conservative analytical $t_9$ Holm across 30 simultaneous tests). Unstratified 5-minute \texttt{\_episode} sensitivity confirms 100\% agreement (0/6 placebo false positives). Finally, auditing strictly overlap-free \emph{Holdout $H$ spillover} ($O - P$ on $H$, $F_R$) shows near-zero spillover on CICIDS2017 ($-0.01$ to $+0.17$\,pp), but meaningful calibration/generalization spillover on ToN\_IoT (\texttt{LGBM/FR} +4.01\,pp, \texttt{RF/FR} +1.84\,pp, \texttt{MLP/FR} -2.10\,pp via threshold tightening) and UNSW-NB15 linear/neural models (\texttt{LR/FR} +2.79\,pp, \texttt{MLP/FR} +4.11\,pp driven entirely by threshold shifts of +3.79\,pp and +5.94\,pp).
+
+\begin{table*}[t]
+\centering
+\caption{Core 10-salt $\times$ 2-seed ($M=20$) operating-point decomposition ($O - P$, Audit $E$, pp) for both $F_0$ and $F_R$, showing three-level ANOVA SDs ($\hat{\sigma}_{\mathrm{salt}} / \hat{\sigma}_{\mathrm{seed}} / \hat{\sigma}_{\mathrm{eval}}$, pp), nested 95\% CIs, 10-salt cluster-$t_9$ $p$-values, and strict dual-CI TOST / Holm classification ($^{\dagger}$: analytical $t_9$ Holm $p<0.05$; $^{*}$: nested bootstrap Holm $p<0.05$).}
+\label{tab:core}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{llrrrrcccl}
+\toprule
+Dataset & Model & $\Delta_{\mathrm{def}}$ & $\Delta_{\mathrm{total}}$ & $\Delta_{\mathrm{score}}$ & $\Delta_{\mathrm{thresh}}$ & $\hat{\sigma}_{\mathrm{salt}}/\hat{\sigma}_{\mathrm{seed}}/\hat{\sigma}_{\mathrm{eval}}$ & Nested 95\% CI & $p_{t_9}$ & TOST / Holm \\
+\midrule
+\multicolumn{10}{l}{\textit{Panel A: Full Feature Representation ($F_0$, retaining ports/TTL/context shortcuts)}} \\
+\midrule
+CIC17 & LR & -0.27 & +0.04 & +0.21 & -0.17 & 0.56/0.67/0.67 & [-0.58, +0.72] & 0.881 & Equiv.$_{1.0}$ \\
+ & RF & +0.02 & +0.01 & +0.24 & -0.23 & 0.15/0.14/0.09 & [-0.12, +0.14] & 0.903 & Equiv.$_{0.5}$ \\
+ & HGB & +0.02 & -0.05 & +0.26 & -0.31 & 0.20/0.19/0.10 & [-0.23, +0.11] & 0.542 & Equiv.$_{0.5}$ \\
+ & LGBM & +0.03 & -0.04 & +0.26 & -0.30 & 0.24/0.20/0.10 & [-0.24, +0.14] & 0.685 & Equiv.$_{0.5}$ \\
+ & MLP & +0.90 & +0.73 & +0.44 & +0.30 & 0.27/0.54/0.62 & [+0.27, +1.32] & 0.005 & \textbf{Nonzero}$^{*}$ \\
+\addlinespace[2pt]
+UNSW & LR & +0.17 & +9.15 & -0.75 & +9.89 & 15.07/2.98/0.22 & [+2.29, +19.42] & 0.090 & \textbf{Nonzero}$^{*}$ \\
+ & RF & +0.56 & +0.17 & -0.23 & +0.40 & 0.00/1.22/0.13 & [-0.38, +0.86] & 0.514 & Equiv.$_{1.0}$ \\
+ & HGB & +0.31 & -1.05 & -1.39 & +0.34 & 0.00/1.62/0.15 & [-1.89, -0.30] & 0.013 & \textbf{Nonzero}$^{*}$ \\
+ & LGBM & +0.36 & +0.11 & -0.70 & +0.81 & 0.00/1.43/0.14 & [-0.50, +0.70] & 0.633 & Equiv.$_{1.0}$ \\
+ & MLP & +0.33 & +6.85 & -0.31 & +7.16 & 16.33/1.91/0.18 & [+0.81, +17.61] & 0.219 & \textbf{Nonzero}$^{*}$ \\
+\addlinespace[2pt]
+ToN\_IoT & LR & +2.03 & +1.64 & +1.71 & -0.07 & 3.15/1.17/3.35 & [-1.81, +4.17] & 0.231 & Inconcl. \\
+ & RF & +6.85 & +6.52 & +6.70 & -0.18 & 0.00/2.62/6.01 & [+2.10, +10.32] & 0.001 & \textbf{Nonzero}$^{\dagger}$ \\
+ & HGB & +9.25 & +6.29 & +6.25 & +0.03 & 3.80/1.08/5.12 & [+2.34, +10.32] & 0.005 & \textbf{Nonzero}$^{*}$ \\
+ & LGBM & +9.19 & +8.00 & +7.95 & +0.05 & 3.20/2.47/5.78 & [+3.44, +12.54] & 0.001 & \textbf{Nonzero}$^{\dagger}$ \\
+ & MLP & +9.41 & +8.07 & +8.06 & +0.01 & 2.82/5.02/6.97 & [+2.02, +12.77] & 0.004 & Nonzero \\
+\midrule
+\multicolumn{10}{l}{\textit{Panel B: Behavioral Feature Representation ($F_R$, shortcuts removed)}} \\
+\midrule
+CIC17 & LR & +0.48 & +0.62 & +0.58 & +0.04 & 0.00/0.86/0.66 & [+0.14, +1.30] & 0.018 & Nonzero \\
+ & RF & +0.14 & +0.00 & +0.19 & -0.19 & 0.15/0.17/0.10 & [-0.14, +0.15] & 0.966 & Equiv.$_{0.5}$ \\
+ & HGB & +0.03 & +0.02 & +0.05 & -0.04 & 0.10/0.15/0.09 & [-0.11, +0.14] & 0.756 & Equiv.$_{0.5}$ \\
+ & LGBM & +0.02 & -0.02 & +0.17 & -0.19 & 0.13/0.22/0.10 & [-0.18, +0.13] & 0.775 & Equiv.$_{0.5}$ \\
+ & MLP & -0.22 & +0.39 & +0.10 & +0.30 & 0.13/0.56/0.52 & [-0.01, +0.91] & 0.053 & Equiv.$_{1.0}$ \\
+\addlinespace[2pt]
+UNSW & LR & +0.27 & +3.98 & -0.72 & +4.69 & 6.45/1.81/0.18 & [+0.79, +8.49] & 0.088 & \textbf{Nonzero}$^{*}$ \\
+ & RF & +0.55 & -0.10 & -0.46 & +0.36 & 0.00/1.30/0.13 & [-0.60, +0.42] & 0.552 & Equiv.$_{1.0}$ \\
+ & HGB & +0.22 & -0.46 & -0.78 & +0.32 & 0.00/1.84/0.13 & [-1.38, +0.34] & 0.220 & Inconcl. \\
+ & LGBM & +0.23 & -0.43 & -0.79 & +0.36 & 0.00/1.58/0.12 & [-1.16, +0.11] & 0.063 & Inconcl. \\
+ & MLP & +0.24 & +4.90 & -1.80 & +6.70 & 12.21/5.24/0.18 & [+0.28, +13.90] & 0.256 & Nonzero \\
+\addlinespace[2pt]
+ToN\_IoT & LR & -2.41 & +2.03 & +2.58 & -0.56 & 2.21/2.66/3.12 & [-0.24, +5.23] & 0.112 & Inconcl. \\
+ & RF & +7.95 & +7.27 & +7.95 & -0.69 & 2.93/3.87/5.96 & [+2.67, +12.05] & 0.003 & \textbf{Nonzero}$^{*}$ \\
+ & HGB & +9.68 & +5.69 & +5.73 & -0.05 & 4.67/3.00/5.30 & [+1.84, +10.88] & 0.020 & \textbf{Nonzero}$^{*}$ \\
+ & LGBM & +11.07 & +7.39 & +7.34 & +0.05 & 2.43/4.54/6.01 & [+2.85, +12.28] & 0.003 & \textbf{Nonzero}$^{*}$ \\
+ & MLP & -1.33 & +1.74 & +1.19 & +0.55 & 2.69/3.26/4.07 & [-1.66, +5.65] & 0.259 & Inconcl. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig03_operating_point_and_multialpha.pdf}
+\caption{Operating-point coupling across 10 salts $\times$ 2 seeds ($F_R$, Audit $E$): (a--c) exact waterfall decomposition at $\alpha = 1\%$ versus default $\tau = 0.50$; (d--f) multi-$\alpha$ coupling curves spanning $\alpha \in [0.1\%, 5\%]$ for \texttt{RF} and \texttt{LGBM}.}
+\label{fig:decomp}
+\end{figure*}
+
+\subsection{Dose-Response Curves and Confounding Isolation (RQ2)}
+Figure~\ref{fig:dose} traces matched exact $F_R$ replacement doses from $f = 0\%$ to $f = 50\%$ ($\pm 1$ salt SD bands) alongside the confounding gap of uncontrolled \texttt{NAIVE\_DEDUP} ($\text{ND} - P$), while Table~\ref{tab:confound} quantifies all four protocols (\texttt{RANDOM}, \texttt{NAIVE\_DEDUP}, matched $P$, matched $O$) using the identical $\text{ND} - P$ sign convention:
+\begin{enumerate}
+  \item \textbf{Non-Linear Saturation on ToN\_IoT vs.\ Flat Null on CICIDS2017:} On ToN\_IoT, just $f = 5\%$ exact overlap already triggers +6.48\,pp (\texttt{RF}) to +6.89\,pp (\texttt{LGBM}) of calibrated macro-F1 inflation, saturating near +7.58\,pp at $f = 50\%$. On 100\% CICIDS2017, calibrated shifts stay within $[-0.11, +0.07]$\,pp even when half the training set overlaps $E$.
+  \item \textbf{Naive Deduplication Confounds Support Shift with Leakage:} On UNSW-NB15 \texttt{RF/F0}, the uncontrolled support-collapse shift between \texttt{NAIVE\_DEDUP} and matched clean $P$ (\textbf{+4.51\,pp}) is \textbf{14.7$\times$ larger} than the true matched overlap effect (+0.31\,pp, Figure~\ref{fig:dose}b purple $\times$); similarly on UNSW-NB15 \texttt{LGBM/F0}, support shift (+3.29\,pp) dwarfs pure overlap (+0.06\,pp), whereas on ToN\_IoT \texttt{LR/F0} both remain modest (+0.24\,pp support vs.\ +0.57\,pp pure overlap). Dropping duplicates globally without stratum matching therefore severely misestimates true overlap leakage.
+\end{enumerate}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig04_dose_response_and_confound.pdf}
+\caption{Matched dose-response curves ($f \in [0\%, 50\%]$, 5 salts, $\pm 1$ SD shaded bands) comparing calibrated ($\alpha = 1\%$, solid) vs.\ default ($\tau = 0.50$, dashed) macro-F1 shifts on Audit $E$ ($F_0$). Purple markers ($\times$) indicate the uncontrolled support-collapse shift ($\text{ND} - P$) of \texttt{NAIVE\_DEDUP} relative to matched clean $P$ on \texttt{RF}.}
+\label{fig:dose}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{Confounding isolation (Audit $E$, $F_0$, 5 salts $\times$ 2 seeds): comparing uncontrolled \texttt{RANDOM} and \texttt{NAIVE\_DEDUP} (ND) against stratum-matched clean ($P$) and overlap ($O$) calibrated macro-F1 with unified $\text{ND} - P$ support-shift sign matching Figure~\ref{fig:dose}.}
+\label{tab:confound}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrrrrr}
+\toprule
+Dataset & Model & Nat.\ Ov. & \texttt{RANDOM} & \texttt{NAIVE\_DEDUP} & Matched $P$ & Matched $O$ & Pure $O-P$ (pp) & Support $\text{ND}-P$ (pp) \\
+\midrule
+CIC17 & LR & 16.0\% & 0.9847 & 0.9685 & 0.9818 & 0.9787 & -0.31 & -1.33 \\
+ & RF & 16.0\% & 0.9922 & 0.9910 & 0.9896 & 0.9894 & -0.02 & +0.14 \\
+ & LGBM & 16.0\% & 0.9922 & 0.9912 & 0.9901 & 0.9897 & -0.05 & +0.11 \\
+\midrule
+UNSW & LR & 37.8\% & 0.8394 & 0.8068 & 0.7391 & 0.8003 & +6.12 & +6.77 \\
+ & RF & 37.8\% & 0.8983 & 0.8932 & 0.8480 & 0.8511 & +0.31 & +4.51 \\
+ & LGBM & 37.8\% & 0.9006 & 0.8984 & 0.8656 & 0.8661 & +0.06 & +3.29 \\
+\midrule
+ToN\_IoT & LR & 52.0\% & 0.9403 & 0.8950 & 0.8925 & 0.8983 & +0.57 & +0.24 \\
+ & RF & 52.0\% & 0.9944 & 0.9417 & 0.9224 & 0.9876 & +6.52 & +1.93 \\
+ & LGBM & 52.0\% & 0.9973 & 0.9510 & 0.9268 & 0.9924 & +6.56 & +2.42 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Zero-Contamination Overlap Granularity: Mixed-Feature \texttt{float64} $L_2$, Host, and Burst (RQ1)}
+Figure~\ref{fig:granularity} (showing both salt means $\pm 1$ SD and white-diamond salt medians) and Table~\ref{tab:overlap} report our zero-contamination three-level overlap hierarchy (Proposition~\ref{prop:matched}; verified to contain strictly 0\% exact $F_R$ matches in every non-exact $C, P, O$ arm, and $<0.041\%$ zero-distance ties under mixed-feature \texttt{float64} $L_2$) alongside both surviving ($n>0$) and active-overlap ($k>0$) family counts:
+\begin{itemize}
+  \item \textbf{ToN\_IoT — Radius-Dependent Near-Duplicates and Severe Host-Block Leakage:} Under properly encoded mixed-feature \texttt{float64} distance (where ToN\_IoT cosine quantiles span $1.7\times 10^{-14}$ to $1.1\times 10^{-9}$, capturing Zeek telemetry clones differing solely in microsecond-level duration jitter), non-exact near-duplicate inflation is strongly radius- and model-dependent: at broad cosine radius $q = 15\%$, \texttt{RF/FR} surges by \textbf{+7.00\,pp} (median +6.57\,pp), rivaling exact $L_1$ overlap (+7.36\,pp, median +6.71\,pp), whereas tighter radii ($q = 2\%, 5\%$) and Euclidean $L_2$ (\texttt{LGBM}: -2.39\,pp mean, -0.38\,pp median) exhibit near-zero medians with negative salt outliers. Crucially, 10-salt strictly non-exact host-block overlap (\texttt{L3a\_host}, preserving all 10/10 families, 9.3/10 active) drives large inflation across both \texttt{LGBM/FR} (\textbf{+6.79\,pp}, median +2.91\,pp) and \texttt{RF/FR} (\textbf{+9.53\,pp}, skewed median +0.17\,pp). Exact deduplication alone therefore leaves substantial session-level leakage on IoT/IIoT telemetry.
+  \item \textbf{CICIDS2017 — Flat $L_2$ and 60s Bursts vs.\ Multi-Host Leakage:} Across all 16/16 surviving attack families, every mixed-feature $L_2$ radius (cosine and Euclidean $\ell_2$) stays tightly bounded within $[-0.07, +0.08]$\,pp on tree ensembles (\texttt{LR} rises to +1.93\,pp at $q=15\%$), and 10-salt 60-second temporal bursts (\texttt{L3b\_temporal}, 10.6/16 active families) add only +0.01\,pp on \texttt{RF/FR} (+0.04\,pp on \texttt{LGBM/FR}). By contrast, 10-salt non-exact host-pair overlap (\texttt{L3a\_host}, active on the 2.7/16 multi-host families) inflates \texttt{RF/FR} by \textbf{+4.06\,pp} (median +1.11\,pp) and \texttt{LR/FR} by +3.90\,pp (median +1.13\,pp), confirming that endpoint identity dominates non-exact leakage.
+  \item \textbf{UNSW-NB15 — Linear Boundary Sensitivity vs.\ Tree Stability:} \texttt{LGBM/FR} remains flat across all cosine and Euclidean $L_2$ radii ($+0.16$ to $+0.65$\,pp), \texttt{RF/FR} turns mildly negative at $q = 15\%$ (-2.87\,pp, median -3.13\,pp), whereas \texttt{LR/FR} jumps by \textbf{+4.39\,pp} (median +3.13\,pp) at $q = 15\%$ due to benign-tail destabilization.
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig05_three_level_granularity.pdf}
+\caption{Zero-contamination overlap granularity comparison at 10\% matched dose ($F_R$, Audit $E$, mean $\pm 1$ SD bars with white-diamond salt medians): 10-salt $L_1$ exact $F_R$, 5-salt mixed-feature \texttt{float64} $L_2$ cosine ($q \in \{2\%, 5\%, 15\%\}$) and Euclidean $\ell_2$ near-duplicates, and 10-salt $L_{3a}$ host-block / $L_{3b}$ 60-second temporal bursts.}
+\label{fig:granularity}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{Zero-contamination overlap granularity ledger and calibrated macro-F1 shifts ($\Delta_{\mathrm{cal}}$ in pp, mean $\pm$ SD with salt median in parentheses, $F_R$, Audit $E$, 10\% target dose). Surv.\ Fams lists mean $n>0$ ($k>0$ active) / total. Every $L_2$/$L_3$ arm strictly contains 0\% exact $F_R$ duplicates ($L_2$ zero-distance rate $<0.041\%$).}
+\label{tab:overlap}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{llccrrr}
+\toprule
+Dataset & Overlap Level & Surv.\ ($k>0$) & Mean $N$ ($k\%$) & \texttt{LR} Mean$\pm$SD (Med) & \texttt{RF} Mean$\pm$SD (Med) & \texttt{LGBM} Mean$\pm$SD (Med) \\
+\midrule
+CIC17 & L1 Exact $F_R$ & 16.0 (3.0)/16 & 40,000 (8.4\%) & +0.78$\pm$0.70 (+0.90) & +0.05$\pm$0.17 (+0.06) & +0.04$\pm$0.18 (+0.06) \\
+ & L2 Cos ($q=2\%$) & 16.0 (4.8)/16 & 40,000 (8.1\%) & --- & +0.02$\pm$0.08 (+0.02) & -0.07$\pm$0.13 (-0.13) \\
+ & L2 Cos ($q=5\%$) & 16.0 (8.8)/16 & 40,000 (8.7\%) & --- & -0.06$\pm$0.09 (-0.07) & -0.03$\pm$0.06 (-0.04) \\
+ & L2 Cos ($q=15\%$) & 16.0 (10.6)/16 & 40,000 (9.9\%) & +1.93$\pm$2.71 (+0.51) & +0.04$\pm$0.09 (-0.02) & +0.08$\pm$0.17 (+0.08) \\
+ & L2 Euc ($q=15\%$) & 16.0 (10.6)/16 & 40,000 (9.5\%) & --- & -0.07$\pm$0.09 (-0.05) & +0.03$\pm$0.04 (+0.04) \\
+ & L3a Host-Block & 13.6 (2.7)/16 & 40,000 (8.0\%) & +3.90$\pm$6.02 (+1.13) & +4.06$\pm$6.89 (+1.11) & +0.47$\pm$1.65 (+0.15) \\
+ & L3b 60s Burst & 16.0 (10.6)/16 & 40,000 (9.6\%) & +0.22$\pm$0.36 (+0.03) & +0.01$\pm$0.06 (+0.01) & +0.04$\pm$0.09 (+0.04) \\
+\midrule
+UNSW & L1 Exact $F_R$ & 10.0 (9.9)/10 & 40,000 (4.9\%) & +3.53$\pm$5.84 (+0.95) & -0.20$\pm$1.24 (-0.42) & +0.02$\pm$0.79 (+0.19) \\
+ & L2 Cos ($q=2\%$) & 10.0 (7.2)/10 & 24,596 (1.5\%) & --- & +2.13$\pm$4.64 (-0.02) & +0.16$\pm$0.34 (+0.09) \\
+ & L2 Cos ($q=5\%$) & 10.0 (7.4)/10 & 24,596 (3.8\%) & --- & -3.51$\pm$4.79 (-0.73) & +0.29$\pm$0.97 (+0.10) \\
+ & L2 Cos ($q=15\%$) & 10.0 (10.0)/10 & 24,596 (8.2\%) & +4.39$\pm$4.29 (+3.13) & -2.87$\pm$3.65 (-3.13) & +0.47$\pm$1.14 (+0.42) \\
+ & L2 Euc ($q=15\%$) & 10.0 (9.2)/10 & 24,595 (8.4\%) & --- & -0.64$\pm$2.83 (-1.14) & +0.65$\pm$2.22 (+0.17) \\
+\midrule
+ToN\_IoT & L1 Exact $F_R$ & 10.0 (9.9)/10 & 36,267 (7.6\%) & +2.51$\pm$3.49 (+0.03) & +7.36$\pm$4.31 (+6.71) & +5.90$\pm$4.11 (+6.75) \\
+ & L2 Cos ($q=2\%$) & 10.0 (7.2)/10 & 18,135 (2.5\%) & --- & -4.32$\pm$6.61 (-0.02) & +0.44$\pm$1.05 (-0.04) \\
+ & L2 Cos ($q=5\%$) & 10.0 (8.6)/10 & 18,135 (4.4\%) & --- & -2.94$\pm$6.74 (+0.01) & -0.10$\pm$0.13 (-0.03) \\
+ & L2 Cos ($q=15\%$) & 10.0 (9.0)/10 & 18,135 (4.9\%) & +0.79$\pm$2.97 (+0.00) & +7.00$\pm$6.97 (+6.57) & +0.01$\pm$1.63 (+0.05) \\
+ & L2 Euc ($q=15\%$) & 10.0 (9.0)/10 & 18,135 (4.9\%) & --- & -2.50$\pm$7.08 (+0.00) & -2.39$\pm$3.29 (-0.38) \\
+ & L3a Host-Block & 10.0 (9.3)/10 & 39,389 (6.3\%) & +1.23$\pm$9.85 (+0.21) & +9.53$\pm$13.59 (+0.17) & +6.79$\pm$9.41 (+2.91) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Training-Scale Sensitivity and Multiclass Rare-Family Bridge}
+Table~\ref{tab:scalemc} confirms that scaling CICIDS2017 training size $2.5\times$--$5\times$ from 40k to 100k and 200k flows preserves near-zero calibrated shifts ($[-0.18, +0.04]$\,pp), ruling out subsampling artifacts. Conversely, transitioning from binary detection to multiclass attack-family macro-F1 amplifies overlap gains sharply on CICIDS2017 ($+2.63$ to $+3.18$\,pp) and ToN\_IoT ($+3.11$ to $+7.38$\,pp) because rare families (such as \texttt{MITM}, \texttt{HEARTBLEED}, and \texttt{WEB ATTACKS}) carry equal macro-F1 weight.
+
+\begin{table}[t]
+\centering
+\caption{CICIDS2017 training-cap scaling (40k--200k) and 3-dataset multiclass macro-F1 bridge (Audit $E$, $F_0$, 5 salts).}
+\label{tab:scalemc}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llrrr}
+\toprule
+Experiment & Model & Clean $P$ & $\Delta_{\mathrm{cal}}$ (pp) & $\Delta_{\mathrm{def}}$ (pp) \\
+\midrule
+CIC17 Scale (40k) & LGBM & 0.9890 & +0.04 & -0.00 \\
+CIC17 Scale (100k) & LGBM & 0.9909 & -0.11 & -0.00 \\
+CIC17 Scale (200k) & LGBM & 0.9914 & -0.05 & -0.00 \\
+CIC17 Scale (40k) & RF & 0.9890 & +0.03 & +0.04 \\
+CIC17 Scale (100k) & RF & 0.9910 & -0.13 & +0.01 \\
+CIC17 Scale (200k) & RF & 0.9916 & -0.18 & +0.00 \\
+\midrule
+CIC17 Multiclass & LGBM & 0.7971 & +3.18 & --- \\
+CIC17 Multiclass & RF & 0.7958 & +2.63 & --- \\
+ToN\_IoT Multiclass & LGBM & 0.9190 & +3.11 & --- \\
+ToN\_IoT Multiclass & RF & 0.8431 & +7.38 & --- \\
+UNSW Multiclass & LGBM & 0.5631 & -0.74 & --- \\
+UNSW Multiclass & RF & 0.5395 & -0.04 & --- \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% ==============================================================================
+\section{Results: Holdout Drift, Monolith Autopsy, Conformal Recovery, and External Transfer (RQ4--RQ5)}
+% ==============================================================================
+
+\subsection{10-Salt Multi-Monolith Autopsy and Upper-Envelope Dominance}
+\label{sec:monolith}
+Before evaluating mitigations across all corpora, Table~\ref{tab:monolith} dissects the multi-monolith failure mode uncovered by our 10-salt replication on ToN\_IoT (\texttt{RF/FR}, Holdout $H$). When the 6,750-copy \texttt{tcp|OTH} Modbus heartbeat monolith lands in $H$ (Salt~1), global $Q$-calibration flags \textbf{100.0\%} of those flows, exploding row-weighted FPR to \textbf{44.71\%} while unique-vector group-weighted FPR sits at \textbf{1.29\%}---confirming Proposition~\ref{prop:monolith}(ii) exactly. Crucially, expanding from 5 to 10 salts exposes a \emph{second} failure mode in naive \emph{standard} Composite-Mondrian: on Salts~7 and~8, when the 1,390-copy \texttt{udp|S0} benign monolith lands in $H$, standard Composite-Mondrian sets a stratum threshold $\tau_{\mathrm{comp}}^{(\texttt{udp|S0})} < \tau_{\mathrm{glob}}^{\mathrm{conf}}$, causing row FPR to explode to \textbf{14.48\%} and \textbf{19.13\%} (10-salt mean 6.69\%, worse than Global's 5.32\%!). Applying our \textbf{Upper-Envelope Composite-Mondrian} rule (Eq.~\eqref{eq:upper_env}, Proposition~\ref{prop:monolith}(i)) eliminates \emph{every single} monolith spike across all 10 salts---clamping row FPR to \textbf{0.17\%--0.56\%} (10-salt mean \textbf{0.32\%}, a \textbf{16.6$\times$} reduction over Global and \textbf{20.9$\times$} reduction over Standard Composite with zero salt regressions).
+
+\begin{table*}[t]
+\centering
+\caption{10-salt multi-monolith autopsy on ToN\_IoT (\texttt{RF/FR}, clean arm $P$, Holdout $H$), tracking all three heavy-tail benign monoliths (\texttt{tcp|OTH}: 6,750 rows; \texttt{udp|S0}: 1,390 rows; \texttt{udp|OTH}: 373 rows). Standard Composite-Mondrian fails on Salts~7--8 when \texttt{udp|S0} lands in $H$, whereas Upper-Envelope Safe Composite bounds every single salt strictly below 0.56\%.}
+\label{tab:monolith}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+Salt & Monoliths in $H$ & $|H_0|$ Benign & Global Row / Grp & Glob.\ \texttt{tcp|OTH} & Proto Row & Comp.\ Std Row & \textbf{Safe Comp.} Row / Grp \\
+\midrule
+Salt 1 & \texttt{tcp|OTH}, \texttt{udp|S0} & 15,233 & 44.71 / 1.29 & 100.0\% & 5.03\% & 9.71\% & \textbf{0.17\%} / 0.54\% \\
+Salt 2 & \texttt{udp|OTH} & 9,010 & 0.90 / 1.66 & --- & 5.17\% & 5.54\% & \textbf{0.45\%} / 0.83\% \\
+Salt 3 & None (in $U/E$) & 9,132 & 0.88 / 1.51 & --- & 1.01\% & 3.44\% & \textbf{0.25\%} / 0.47\% \\
+Salt 4 & \texttt{tcp|OTH}, \texttt{udp|OTH} & 15,341 & 0.31 / 0.98 & 0.0\% & 2.87\% & 3.83\% & \textbf{0.18\%} / 0.56\% \\
+Salt 5 & None (in $U/E$) & 7,879 & 0.93 / 1.47 & --- & 0.59\% & 1.29\% & \textbf{0.26\%} / 0.41\% \\
+Salt 6 & None (in $U/E$) & 8,625 & 0.82 / 1.34 & --- & 0.73\% & 0.79\% & \textbf{0.37\%} / 0.64\% \\
+Salt 7 & \texttt{udp|S0} & 10,282 & 1.05 / 2.11 & --- & 14.18\% & 14.48\% & \textbf{0.39\%} / 0.83\% \\
+Salt 8 & \texttt{udp|S0}, \texttt{udp|OTH} & 9,640 & 1.32 / 2.17 & --- & 17.71\% & 19.13\% & \textbf{0.35\%} / 0.72\% \\
+Salt 9 & \texttt{udp|OTH} & 8,709 & 1.38 / 2.44 & --- & 5.73\% & 7.61\% & \textbf{0.56\%} / 1.02\% \\
+Salt 10 & None (in $U/E$) & 8,718 & 0.85 / 1.57 & --- & 0.85\% & 1.08\% & \textbf{0.22\%} / 0.41\% \\
+\midrule
+\textbf{10-Salt Mean} & 3 benign monoliths & 10,257 & 5.32 / 1.65 & --- & 5.39\% & 6.69\% & \textbf{0.32\%} / 0.64\% \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\subsection{Holdout Calibration Drift and Conformal Defense Efficacy}
+Table~\ref{tab:conformal} and Figure~\ref{fig:conformal}(a--c) report 10-salt holdout $H$ calibration drift and defense efficacy across \textbf{all five model families (including \texttt{LR})} and \textbf{both $F_0$ and $F_R$}:
+\begin{itemize}
+  \item \textbf{UNSW-NB15 (Upper-Envelope + Exact-Cap 10\% Cuts All 5 Models Below 1\% FPR):} Because benign shift between UNSW's training and testing captures occurs within protocols, Protocol-Mondrian fails (\texttt{HGB/FR}: 3.28\% $\to$ 3.37\%). Upper-Envelope Composite-Mondrian halves holdout FPR at \emph{zero deferral} (\texttt{HGB/FR}: 3.28\% $\to$ \textbf{1.65\%}, 81.7\% recall). Stacking exact-cap 10\% tie-broken deferral (realized rate strictly 10.00\%--10.00\% across all fits, zero budget breaches) drives every single model strictly below the 1.0\% SOC budget (\texttt{HGB/FR}: \textbf{0.60\%} row / 0.64\% group FPR at 88.68\% capture; \texttt{LGBM/FR}: \textbf{0.68\%} at 90.12\% capture).
+  \item \textbf{ToN\_IoT (Synergy of Shortcut Removal $F_R$ and Upper-Envelope Bounds):} Under behavioral $F_R$, global row FPR averages 5.32\% on \texttt{RF/FR} and 8.22\% on \texttt{LGBM/FR}, while standard Composite-Mondrian remains vulnerable to \texttt{udp|S0} (6.69\%). Upper-Envelope Safe Composite crashes zero-deferral FPR to \textbf{0.32\%} (\texttt{RF/FR}, 83.4\% recall) and 1.16\% (\texttt{LGBM/FR}, 91.4\% recall), driving all 5/5 $F_R$ models to \textbf{0.15\%--0.34\%} row FPR at exact 10\% deferral (94.43\% capture on \texttt{LGBM/FR}). Notably, under full $F_0$ (Table~\ref{tab:conformal}, Panel~A), group-weighted FPR still stays strictly $<0.47\%$ across all 5 models, yet port/metadata shortcuts push the 6,750-copy Modbus monolith close to probability $1.0$ on \texttt{LR}, \texttt{HGB}, \texttt{LGBM}, and \texttt{MLP} (leaving row FPR at $3.69\%$--$5.41\%$, whereas \texttt{RF/F0} reaches $0.15\%$). Thus, stripping shortcut fields ($F_R$) and Upper-Envelope Mondrian calibration act synergistically to eliminate monolith false-alarm floods across all 15/15 behavioral $F_R$ configurations.
+  \item \textbf{CICIDS2017 (Sub-0.1\% FPR on Trees + Transparent \texttt{LR} Boundary):} Clean holdout FPR matches $\alpha = 1\%$, and Upper-Envelope Safe+10\% drives \texttt{RF/FR} down to \textbf{0.06\%} row / 0.05\% group FPR at \textbf{99.98\%} capture. Including \texttt{LR/FR} transparently reveals an expected linear-capacity tradeoff: tightening TCP-flag stratum quantiles drops \texttt{LR/FR} recall from 96.8\% to 60.4\% because linear hyperplanes cannot separate benign and attack flows sharing identical flag profiles.
+  \item \textbf{Inductive Selection-First Selective Conformal Calibration (Proposition~\ref{prop:monolith}(iii)):} Fitting the margin selector on $Q_1$ and calibrating on accepted benigns $Q_{2,0}^{\mathrm{acc}}$ certifies formal conditional FPR $\le 0.24\%$ on CICIDS2017 (9.9\%--10.5\% defer) and $\le 0.88\%$ on ToN\_IoT under behavioral $F_R$ (rising to $0.67\%$--$3.83\%$ on shortcut-exposed ToN\_IoT $F_0$), while transparently exposing a real operational caveat: under distribution shift between $Q_1$ and $H$ on ToN\_IoT tree ensembles, an unadapted $Q_1$ margin cutoff defers 23.0\%--24.4\% of holdout flows (whereas exact-cap routing enforces a strict 10.00\% SOC queue budget).
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{Holdout $H$ calibration transfer failure and zero-retraining defenses across \textbf{all five model families} (clean arm $P$, 10 salts $\times$ 2 seeds, both $F_0$ and $F_R$). Compares Global, Standard Composite, Upper-Envelope Safe Composite 0\% (auto-recall in parentheses), Safe+10\% Exact-Cap (realized defer strictly 10.00\%), and Inductive Selection-First Selective Conformal FPR (realized defer \%).}
+\label{tab:conformal}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{llccccccc}
+\toprule
+Dataset & Model & Global Row / Grp & Comp.\ Std 0\% & Safe 0\% (Rec.) & Safe+10\% Row / Grp & Cap.\ (+10\%) & Sel.\ Conf.\ (Def.) & KS $D$ \\
+\midrule
+\multicolumn{9}{l}{\textit{Panel A: Full Feature Representation ($F_0$)}} \\
+\midrule
+CIC17 & LR & 1.01 / 0.80 & 1.07 & 0.36 (59.9) & 0.10 / 0.10 & 67.43\% & 0.17 (10.3\%) & 0.037 \\
+ & RF & 1.05 / 0.78 & 1.03 & 0.56 (100.0) & 0.02 / 0.02 & 99.99\% & 0.15 (10.1\%) & 0.037 \\
+ & HGB & 0.99 / 0.70 & 1.01 & 0.51 (100.0) & 0.04 / 0.02 & 100.00\% & 0.06 (10.5\%) & 0.036 \\
+ & LGBM & 1.01 / 0.71 & 1.02 & 0.57 (100.0) & 0.10 / 0.04 & 100.00\% & 0.16 (10.2\%) & 0.035 \\
+ & MLP & 1.00 / 0.90 & 1.01 & 0.37 (91.8) & 0.05 / 0.04 & 96.67\% & 0.15 (10.4\%) & 0.030 \\
+\addlinespace[2pt]
+UNSW & LR & 1.29 / 1.22 & 1.61 & 0.47 (49.3) & 0.19 / 0.19 & 59.47\% & 0.68 (8.7\%) & 0.086 \\
+ & RF & 3.38 / 3.43 & 2.48 & 1.88 (78.7) & 0.81 / 0.86 & 85.91\% & 1.56 (8.9\%) & 0.092 \\
+ & HGB & 3.28 / 3.27 & 1.93 & 1.64 (82.1) & 0.61 / 0.65 & 89.04\% & 1.61 (8.3\%) & 0.075 \\
+ & LGBM & 3.31 / 3.32 & 2.27 & 1.79 (83.5) & 0.69 / 0.73 & 90.03\% & 1.52 (8.8\%) & 0.074 \\
+ & MLP & 2.77 / 2.63 & 2.71 & 1.50 (57.4) & 0.57 / 0.58 & 65.40\% & 1.27 (10.1\%) & 0.084 \\
+\addlinespace[2pt]
+ToN\_IoT & LR & 5.83 / 1.72 & 5.55 & 4.14 (68.8) & 3.84 / 0.32 & 75.10\% & 1.20 (11.2\%) & 0.166 \\
+ & RF & 9.06 / 1.66 & 6.83 & 0.72 (90.7) & 0.15 / 0.30 & 93.63\% & 0.67 (21.6\%) & 0.185 \\
+ & HGB & 13.50 / 1.51 & 12.12 & 9.86 (93.2) & 5.41 / 0.36 & 96.40\% & 2.15 (20.8\%) & 0.168 \\
+ & LGBM & 12.39 / 1.50 & 9.58 & 7.66 (90.7) & 4.96 / 0.46 & 94.72\% & 3.83 (18.2\%) & 0.171 \\
+ & MLP & 8.52 / 1.29 & 8.16 & 4.82 (79.8) & 3.69 / 0.28 & 84.86\% & 2.24 (17.5\%) & 0.161 \\
+\midrule
+\multicolumn{9}{l}{\textit{Panel B: Behavioral Feature Representation ($F_R$)}} \\
+\midrule
+CIC17 & LR & 1.01 / 0.79 & 1.09 & 0.37 (60.4) & 0.10 / 0.10 & 68.75\% & 0.19 (10.4\%) & 0.042 \\
+ & RF & 1.05 / 0.77 & 1.00 & 0.55 (98.5) & 0.06 / 0.05 & 99.98\% & 0.21 (10.2\%) & 0.041 \\
+ & HGB & 1.08 / 0.78 & 0.97 & 0.54 (99.9) & 0.04 / 0.04 & 99.99\% & 0.10 (10.5\%) & 0.038 \\
+ & LGBM & 1.04 / 0.71 & 1.04 & 0.55 (99.9) & 0.07 / 0.04 & 99.99\% & 0.13 (10.4\%) & 0.041 \\
+ & MLP & 1.01 / 0.92 & 1.03 & 0.38 (92.5) & 0.04 / 0.03 & 93.22\% & 0.24 (9.9\%) & 0.042 \\
+\addlinespace[2pt]
+UNSW & LR & 2.36 / 2.10 & 1.69 & 0.59 (50.1) & 0.24 / 0.17 & 59.93\% & 0.73 (9.8\%) & 0.075 \\
+ & RF & 3.49 / 3.53 & 2.40 & 1.87 (78.6) & 0.76 / 0.82 & 85.59\% & 1.44 (9.7\%) & 0.085 \\
+ & HGB & 3.28 / 3.28 & 1.96 & 1.65 (81.7) & 0.60 / 0.64 & 88.68\% & 1.61 (8.4\%) & 0.074 \\
+ & LGBM & 3.41 / 3.43 & 2.19 & 1.84 (83.7) & 0.68 / 0.73 & 90.12\% & 1.64 (8.8\%) & 0.074 \\
+ & MLP & 3.35 / 3.26 & 2.95 & 1.89 (59.6) & 0.88 / 0.89 & 66.85\% & 1.63 (9.1\%) & 0.082 \\
+\addlinespace[2pt]
+ToN\_IoT & LR & 0.88 / 1.75 & 4.03 & 0.23 (47.2) & 0.15 / 0.29 & 56.10\% & 0.29 (9.2\%) & 0.184 \\
+ & RF & 5.32 / 1.65 & 6.69 & 0.32 (83.4) & 0.20 / 0.40 & 88.84\% & 0.88 (24.4\%) & 0.182 \\
+ & HGB & 5.71 / 1.63 & 5.90 & 0.84 (89.3) & 0.24 / 0.42 & 93.22\% & 0.29 (23.2\%) & 0.186 \\
+ & LGBM & 8.22 / 1.60 & 6.63 & 1.16 (91.4) & 0.34 / 0.40 & 94.43\% & 0.32 (23.0\%) & 0.189 \\
+ & MLP & 0.86 / 1.69 & 4.33 & 0.24 (56.8) & 0.18 / 0.35 & 64.95\% & 0.23 (9.5\%) & 0.183 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig06_conformal_pareto_and_recovery.pdf}
+\caption{Zero-retraining holdout $H$ defense and minority-family recovery (10 salts $\times$ 2 seeds, $F_R$): (a--c) auto-decision row and group FPR progression from Global $\to$ Proto $\to$ Standard Comp $\to$ Upper-Envelope Safe 0\% $\to$ Safe+10\% Exact-Cap; (d--e) per-attack-family recall vs.\ Safe+10\% triage capture on the hardest families ($n \ge 20$, \texttt{RF/FR}).}
+\label{fig:conformal}
+\end{figure*}
+
+\subsection{Per-Attack-Family Holdout Recall and Triage Recovery}
+Aggregate recall masks severe blind spots on evasive and minority attack classes. Table~\ref{tab:perfamily} and Figure~\ref{fig:conformal}(d--e) quantify the hardest attack families on disjoint holdout $H$ under \texttt{RF/FR} across all 10 salts, restricting prose headline gains strictly to families with $n \ge 20$ holdout flows (flagging ultra-rare CICIDS2017 classes with $n < 20$ explicitly in Table~\ref{tab:perfamily}). On UNSW-NB15, global $Q$-calibration detects only 28.2\% of \texttt{FUZZERS}, 54.3\% of \texttt{ANALYSIS}, and 54.6\% of \texttt{BACKDOOR}. Routing an exact 10.00\% of low-margin flows to analyst triage via Upper-Envelope Safe+10\% recovers \textbf{+26.3\,pp} on \texttt{BACKDOOR} ($\to$ 80.8\%), \textbf{+23.8\,pp} on \texttt{ANALYSIS} ($\to$ 78.1\%), \textbf{+11.1\,pp} on \texttt{DOS}, and \textbf{+8.8\,pp} on \texttt{FUZZERS} while cutting false alarms more than $4.5\times$. On CICIDS2017 ($n \ge 20$), \texttt{BOTNET} ($n = 151$) reaches \textbf{100.0\%} capture. On ToN\_IoT, Safe+10\% improves \texttt{SCANNING} by +2.3\,pp ($\to$ 92.7\%), while transparently exhibiting a conservative recall tradeoff on \texttt{MITM} (91.5\% $\to$ 83.4\%, -8.1\,pp) and \texttt{XSS} (92.6\% $\to$ 86.8\%, -5.8\,pp)---the exact operational cost of clamping all three benign monoliths below 0.56\% FPR without retraining.
+
+\begin{table*}[t]
+\centering
+\caption{Per-attack-family holdout $H$ recall and Upper-Envelope Safe Composite + Exact-Cap Deferral capture across the hardest attack classes (\texttt{RF/FR}, clean arm $P$, mean over 10 salts $\times$ 2 seeds). $^{\dagger}$ denotes ultra-rare CICIDS2017 classes ($n<20$ mean holdout rows; excluded from prose recovery claims).}
+\label{tab:perfamily}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+Dataset & Hardest Attack Family & Mean $H$ Rows & Global Recall & Safe Comp.\ Rec. & Safe+5\% Cap. & Safe+10\% Cap. & Net Gain (pp) \\
+\midrule
+UNSW & FUZZERS & 6,062 & 28.2\% & 23.5\% & 30.0\% & 37.0\% & +8.8 \\
+ & ANALYSIS & 677 & 54.3\% & 54.2\% & 67.6\% & 78.1\% & +23.8 \\
+ & BACKDOOR & 583 & 54.6\% & 54.3\% & 68.7\% & 80.8\% & +26.3 \\
+ & DOS & 4,089 & 72.9\% & 69.9\% & 77.5\% & 84.0\% & +11.1 \\
+ & EXPLOITS & 11,132 & 83.1\% & 78.3\% & 83.4\% & 87.8\% & +4.7 \\
+\midrule
+ToN\_IoT & RANSOMWARE & 4,354 & 61.8\% & 44.6\% & 57.9\% & 63.3\% & +1.6 \\
+ & SCANNING & 5,548 & 90.4\% & 89.9\% & 90.8\% & 92.7\% & +2.3 \\
+ & MITM & 212 & 91.5\% & 74.8\% & 78.9\% & 83.4\% & -8.1 \\
+ & XSS & 4,123 & 92.6\% & 78.1\% & 82.7\% & 86.8\% & -5.8 \\
+\midrule
+CIC17 & BOTNET & 151 & 98.2\% & 97.9\% & 99.8\% & 100.0\% & +1.8 \\
+ & SSH-PATATOR & 587 & 99.0\% & 98.9\% & 99.3\% & 99.4\% & +0.4 \\
+ & INFILTRATION$^{\dagger}$ & 7.3 & 95.0\% & 94.3\% & 96.9\% & 96.9\% & +2.0 \\
+ & WEB-SQL INJECTION$^{\dagger}$ & 2.5 & 39.2\% & 39.2\% & 58.3\% & 66.7\% & +27.5 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\subsection{True External Cross-Testbed Transfer: NetFlow-v3 (RQ5)}
+To test whether our calibration findings extend beyond intra-dataset captures to completely independent networks, Table~\ref{tab:netflow} and Figure~\ref{fig:netflow}(a--b) evaluate 100 symmetric cross-testbed fits between \texttt{NF-UNSW-NB15-v3} (2015 enterprise network) and \texttt{NF-ToN-IoT-v3} (2019 IoT/IIoT testbed) over their identical 49/42-feature NetFlow-v3 schema:
+\begin{enumerate}
+  \item \textbf{100\% Unsupervised Drift Detection:} Every single one of the 100 cross-testbed transfers (\textbf{100\%}) triggers our unsupervised KS score-drift alarm ($D = 0.30$--$0.89$, $p < 10^{-288}$) without accessing a single target label.
+  \item \textbf{Catastrophic Zero-Shot Calibration Failure:} Despite near-ceiling in-domain AUROC ($0.880$--$1.000$), transferring source $\tau$ zero-shot causes either total alert floods (\texttt{UNSW$\to$ToN} \texttt{RF/F0}: \textbf{100.00\%} FPR; \texttt{LGBM/F0}: \textbf{99.97\%}; \texttt{ToN$\to$UNSW} \texttt{MLP/F0}: \textbf{76.73\%}) or total blindness (\texttt{ToN$\to$UNSW} \texttt{RF}: $0.00\%$ FPR and $0.00\%$ recall).
+  \item \textbf{Zero-Retraining Target-Benign Refresh Bounds FPR Immediately:} Recalibrating Upper-Envelope thresholds solely on $n = 2{,}000$ unlabeled benign warm-up flows from the new network (zero attacks needed, zero model retraining) restores automated FPR strictly below 1.0\% on \textbf{19/20} configurations (the sole exception being \texttt{UNSW$\to$ToN} \texttt{MLP/FR} at 1.19\%), and stacking exact 10.00\% deferral brings \textbf{20/20 configurations strictly below 0.41\% FPR} (e.g., \texttt{UNSW$\to$ToN} \texttt{RF/F0}: 100.00\% $\to$ 0.10\%; \texttt{ToN$\to$UNSW} \texttt{LGBM/FR}: 17.73\% $\to$ 0.54\%).
+  \item \textbf{Honest Operational Boundary (Ranking Inversion \& Zero-Deferral Recall):} Crucially, external cross-testbed AUROC drops sharply ($0.68$--$0.75$ on \texttt{UNSW$\to$ToN} $F_0$ and $0.61$ on \texttt{ToN$\to$UNSW} $F_0$ \texttt{LR}, collapsing/inverting to $0.18$--$0.49$ across all remaining $F_R$ and \texttt{ToN$\to$UNSW} models), keeping zero-deferral post-refresh recall strictly between \textbf{0.0\% and 13.4\%} (explicitly reported in Table~\ref{tab:netflow}). Stripping ports ($F_R$) prevents \emph{intra-capture memorization}, yet cross-network behavioral shift still induces severe score-ranking inversion. Conformal threshold refresh therefore acts as a provable \emph{SOC alert-flood circuit breaker} (halting 100\% FPR collapse while the KS alarm triggers supervised target-domain retraining), never as a substitute for domain adaptation.
+\end{enumerate}
+
+\begin{table*}[t]
+\centering
+\caption{True external cross-testbed NetFlow-v3 calibration transfer (\texttt{NF-UNSW-NB15-v3} $\leftrightarrow$ \texttt{NF-ToN-IoT-v3}, 100 fits, 5 seeds). Compares in-domain source AUROC, external AUROC, unsupervised KS drift ($D$, 100\% alarm rate), zero-shot FPR, 500-flow refresh FPR, 2,000-flow Upper-Envelope Safe refresh FPR (with zero-deferral post-refresh recall in parentheses), and Safe+10\% Exact-Cap FPR (with triage capture in parentheses).}
+\label{tab:netflow}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{llrrrrrrr}
+\toprule
+Direction (Rep) & Model & Src AUC & Ext AUC & KS $D$ & Zero-Shot FPR & Ref.\ 500 FPR & Ref.\ 2k Safe (Rec.) & Ref.\ 2k+10\% (Cap.) \\
+\midrule
+NF-UNSW-v3 $\to$ NF-ToN-v3 (F0) & LR & 0.999 & 0.751 & 0.36 & 28.38\% & 0.59\% & 0.13\% (0.7\%) & 0.00\% (15.7\%) \\
+ & RF & 1.000 & 0.675 & 0.89 & 100.00\% & 0.49\% & 0.10\% (0.4\%) & 0.01\% (19.2\%) \\
+ & HGB & 1.000 & 0.727 & 0.89 & 99.73\% & 0.17\% & 0.04\% (0.4\%) & 0.01\% (19.4\%) \\
+ & LGBM & 1.000 & 0.679 & 0.89 & 99.97\% & 0.12\% & 0.11\% (2.3\%) & 0.07\% (19.6\%) \\
+ & MLP & 1.000 & 0.731 & 0.42 & 27.36\% & 0.63\% & 0.12\% (1.4\%) & 0.01\% (20.2\%) \\
+\midrule
+NF-UNSW-v3 $\to$ NF-ToN-v3 (FR) & LR & 0.994 & 0.273 & 0.68 & 84.87\% & 0.49\% & 0.23\% (0.3\%) & 0.09\% (8.7\%) \\
+ & RF & 1.000 & 0.255 & 0.86 & 99.41\% & 0.63\% & 0.30\% (2.7\%) & 0.01\% (8.6\%) \\
+ & HGB & 1.000 & 0.301 & 0.76 & 95.64\% & 0.24\% & 0.10\% (2.3\%) & 0.00\% (11.3\%) \\
+ & LGBM & 1.000 & 0.322 & 0.76 & 98.45\% & 0.39\% & 0.14\% (2.5\%) & 0.00\% (8.8\%) \\
+ & MLP & 0.998 & 0.306 & 0.68 & 86.24\% & 2.18\% & 1.19\% (0.1\%) & 0.06\% (11.7\%) \\
+\midrule
+NF-ToN-v3 $\to$ NF-UNSW-v3 (F0) & LR & 0.940 & 0.612 & 0.59 & 20.60\% & 0.00\% & 0.00\% (0.0\%) & 0.00\% (7.2\%) \\
+ & RF & 0.987 & 0.492 & 0.62 & 0.00\% & 1.53\% & 0.83\% (13.4\%) & 0.41\% (26.6\%) \\
+ & HGB & 0.990 & 0.464 & 0.48 & 1.31\% & 1.35\% & 0.74\% (10.5\%) & 0.01\% (27.0\%) \\
+ & LGBM & 0.990 & 0.445 & 0.47 & 2.69\% & 1.57\% & 0.92\% (6.5\%) & 0.00\% (23.5\%) \\
+ & MLP & 0.977 & 0.177 & 0.58 & 76.73\% & 0.00\% & 0.00\% (0.0\%) & 0.00\% (1.7\%) \\
+\midrule
+NF-ToN-v3 $\to$ NF-UNSW-v3 (FR) & LR & 0.880 & 0.479 & 0.58 & 19.68\% & 0.00\% & 0.00\% (0.0\%) & 0.00\% (12.7\%) \\
+ & RF & 0.953 & 0.383 & 0.57 & 0.00\% & 1.15\% & 0.85\% (2.5\%) & 0.03\% (16.5\%) \\
+ & HGB & 0.985 & 0.289 & 0.36 & 13.71\% & 0.97\% & 0.71\% (3.7\%) & 0.05\% (9.5\%) \\
+ & LGBM & 0.984 & 0.269 & 0.30 & 17.73\% & 0.54\% & 0.54\% (1.8\%) & 0.04\% (6.2\%) \\
+ & MLP & 0.911 & 0.182 & 0.52 & 69.74\% & 0.00\% & 0.00\% (0.0\%) & 0.00\% (1.2\%) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/fig07_netflow_transfer_and_systems.pdf}
+\caption{External cross-testbed NetFlow-v3 transfer and operational systems profile: (a--b) log-scale external target auto-FPR before vs.\ after 2,000-flow zero-retraining target-benign Upper-Envelope Safe refresh and exact 10\% deferral ($F_R$, explicit \texttt{0.0\%} annotations on zero bars); (c) 4-core CPU inference throughput (k-flows/sec), 40k-row fit times, and isolated serialized model sizes.}
+\label{fig:netflow}
+\end{figure*}
+
+\subsection{Operational Latency, Throughput, and Isolated Serialized Model Footprint}
+Table~\ref{tab:systems} and Figure~\ref{fig:netflow}(c) verify SOC edge deployment feasibility on 4 CPU cores using isolated serialized model footprints (measured separately from the parent audit DataFrame harness). \texttt{LGBM} achieves the strongest accuracy--footprint frontier (1.70\,s fit on 40k flows, 137.9k flows/s scoring, $\le 702$\,KB serialized), while \texttt{LR} (6.5--25.9\,KB, 442.4k flows/s), \texttt{MLP} (276.6k flows/s, $<890$\,KB), and \texttt{RF} (183.0k flows/s, up to 8.9\,MB) easily fit inside L3 cache or edge sensor RAM. Our post-hoc defense adds only \textbf{0.31\,ms / 1k flows} for Global + Exact-Cap Deferral and \textbf{0.92\,ms / 1k flows} for Python-level Upper-Envelope Composite-Mondrian + Exact-Cap Deferral (well below classifier inference latency).
+
+\begin{table}[t]
+\centering
+\caption{Operational systems benchmark (4 CPU cores, $F_0$, Holdout $H$ mean across benchmarks). Defense overhead lists Global+10\% / Safe Comp.+10\% ms per 1k flows; Serialized Footprint reports isolated pickle size (mean and [min--max] across all datasets and $F_0/F_R$).}
+\label{tab:systems}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+Model & Fit (s) & Lat.\ (ms/1k) & Thru.\ (f/s) & Def.\ (ms/1k) & Serialized Size \\
+\midrule
+LR & 1.92 & 4.48 & 442.4k & 0.30 / 0.87 & 15.2\,KB [6.5\,KB--25.9\,KB] \\
+LGBM & 1.70 & 9.04 & 137.9k & 0.33 / 0.94 & 665.9\,KB [639.2\,KB--701.8\,KB] \\
+RF & 3.51 & 7.98 & 183.0k & 0.20 / 0.65 & 3.70\,MB [1.35\,MB--8.93\,MB] \\
+MLP & 8.27 & 5.86 & 276.6k & 0.33 / 0.99 & 649.2\,KB [463.6\,KB--886.3\,KB] \\
+HGB & 10.16 & 19.58 & 60.9k & 0.40 / 1.17 & 614.0\,KB [510.8\,KB--685.5\,KB] \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% ==============================================================================
+\section{Discussion: An Actionable 7-Rule Audit Protocol and Threats to Validity}
+% ==============================================================================
+Synthesizing 2,990 fits across four NIDS domains yields seven concrete, enforceable rules for security researchers, SOC engineers, and journal reviewers:
+\begin{enumerate}
+  \item \textbf{Report Common-Support, Label-Conflict, and Topology Collapse Explicitly:} Print per-family clean survival ($n>0$) and active-overlap ($k>0$) counts alongside exact $F_R$ label-conflict group counts before reporting accuracy deltas.
+  \item \textbf{Audit Beyond Exact Equality With Zero Contamination and Mixed-Feature \texttt{float64} Metrics:} Test strictly non-exact mixed-feature near-duplicate ($L_2$, cosine and $\ell_2$), host-endpoint ($L_{3a}$), and temporal-burst ($L_{3b}$) overlap while enforcing explicit $m_{\mathrm{elig}} \subseteq \neg m_{\mathrm{exact}}$ disjointness across all arms and verifying near-zero distance tie rates.
+  \item \textbf{Replace Single-Threshold ($\tau=0.50$) Audits With Multi-$\alpha$ SOC Calibration:} Report benign-calibrated FPR regimes ($\alpha \in [0.1\%, 5\%]$) alongside threshold-free AP and partial AUC at $\text{FPR} \le 1\%$.
+  \item \textbf{Always Decompose $\Delta_{\mathrm{total}} = \Delta_{\mathrm{score}} + \Delta_{\mathrm{thresh}}$:} Separate genuine score memorization from sparse-tail calibration coupling (Proposition~\ref{prop:coupling}) so operating-point reversals are never mistaken for feature memorization.
+  \item \textbf{Mandate $\ge 10$-Salt Replication, Cluster-$t$ + Holm Control, and Dual Row/Group FPR Reporting:} Run $\ge 10$ independent partition salts with studentized cluster-$t$, nested block bootstrap, strict TOST bounds, and clean $C - P$ placebos, reporting both $\text{FPR}_{\mathrm{row}}$ and $\text{FPR}_{\mathrm{group}}$ to expose heavy-tailed benign monoliths.
+  \item \textbf{Deploy Upper-Envelope Composite-Mondrian Calibration With Exact-Cap or Selection-First Deferral:} Cap stratum quantiles at $\tau_{\mathrm{safe}}^{(g)} = \max(\tau_{\mathrm{glob}}^{\mathrm{conf}}, \tau_{\mathrm{comp}}^{(g)})$ to eliminate multi-monolith spikes, pairing with exact-cap tie-broken deferral for strict SOC queue budgets or inductive selection-first conformal calibration when conditional exchangeability is required.
+  \item \textbf{Pair Unsupervised KS Drift Alarms With Target-Benign Refresh Across Networks:} When moving between capture environments, use target-benign conformal refresh as an immediate FPR circuit breaker while routing sustained KS alarms to supervised domain adaptation.
+\end{enumerate}
+
+\textbf{Threats to Validity and Operational Boundaries.} First, our overlap selectors ($L_1, L_2, L_{3a}, L_{3b}$) are transductive feature/metadata audits (accessing zero evaluation labels) designed to diagnose retrospective benchmark leakage rather than act as deploy-time feature filters. Second, while NetFlow-v3 validates true cross-testbed transfer between independent enterprise and IoT networks, our models were not adversarially trained against active evasion attackers who deliberately craft packet pacing or padding to mimic benign flow statistics; combining conformal deferral with adversarially robust feature subsets and online adaptive conformal risk control \cite{sale2025online} remains essential future work. Third, encrypted TLS~1.3 and QUIC payloads restrict deep packet inspection during Tier-2 triage, making behavioral flow-metadata strata (\texttt{proto}, connection state, TCP flags) even more valuable than cleartext URI/DNS shortcuts. Finally, UNSW-NB15's public CSVs omit raw IP and timestamp fields, restricting native Level~3 host/temporal isolation to CICIDS2017 and ToN\_IoT (complemented by full NetFlow-v3 cross-testbed validation), and while tabular ensembles and MLPs remain the standard production baseline for flow-summary NIDS, extending this counterfactual framework to deep sequential and graph neural architectures (e.g., temporal GNNs and flow Transformers) is an important avenue for future work.
+
+% ==============================================================================
+\section{Conclusion}
+% ==============================================================================
+Contradictory data-leakage estimates across the NIDS literature arise because prior audits conflate overlap granularity, naive deduplication support collapse, operating-point threshold coupling, and single-salt heavy-tail volatility. Across 2,990 controlled model fits spanning 2.96 million flows from 100\% CICIDS2017, UNSW-NB15, ToN\_IoT, and standardized NetFlow-v3 cross-testbed transfers, we established that: (i) strictly non-exact host-block and broad cosine near-duplicate overlaps drive +6.79 to +9.53\,pp mean calibrated inflation on ToN\_IoT (robust salt medians +2.91\,pp on \texttt{L3a LGBM} and +6.57\,pp on \texttt{L2 RF}) and +4.06\,pp (median +1.11\,pp) on CICIDS2017 multi-host strata even at 0\% exact overlap, while 60-second CICIDS2017 bursts remain near zero (+0.01\,pp); (ii) calibration-threshold shifts account for $>100\%$ of apparent calibrated gains on UNSW \texttt{LR} and \texttt{MLP} while canceling score shifts to certify strict $\pm 0.50$\,pp practical equivalence across all 6/6 CICIDS2017 tree-ensemble configurations; (iii) 10-salt cluster-$t$ and nested hierarchical resampling achieve nominal placebo calibration (0/60 cluster-$t$, 2/60 nested) and expose three ToN\_IoT benign monoliths; and (iv) zero-retraining Upper-Envelope Composite-Mondrian + Exact-Cap 10\% Deferral cuts holdout row and group FPR strictly below 1\% across all 15/15 behavioral $F_R$ configurations (and group FPR $<0.9\%$ across all 30 $F_0/F_R$ models, revealing why removing shortcuts $F_R$ is essential to suppress monolith scores on ToN\_IoT $F_0$), recovers +23.8--26.3\,pp on evasive \texttt{ANALYSIS}/\texttt{BACKDOOR} attacks, and acts as an instant $<1\%$ FPR circuit breaker on 19/20 zero-deferral (and 20/20 stacked) cross-testbed NetFlow-v3 shifts under 100\% KS drift detection.
+
+\section*{Reproducibility and Artifact Availability}
+All v2.2 source code, deterministic Parquet adapters (including NetFlow-v3), zero-contamination mixed-feature \texttt{float64} overlap builders, 10-salt cluster-$t$ / nested hierarchical bootstrap scripts, isolated footprint profiler, 22 automated \texttt{pytest} verification tests, summary CSVs, SHA-256 checksum manifests (\texttt{results\_v2/SHA256SUMS\_v2.json}), one-command orchestrator (\texttt{v2/reproduce\_all.py}), standalone Graphical Abstract, and programmatic LaTeX build scripts are publicly archived at \url{https://github.com/KabeerKabeerKabeer/nids-overlap-calibration-audit}.
+
+\section*{CRediT Authorship Contribution Statement}
+\textbf{Kabeer Ali:} Conceptualization, Methodology, Software, Validation, Formal analysis, Writing -- original draft, Writing -- review \& editing.
+\textbf{Muneeb Lone:} Conceptualization, Methodology, Software, Investigation, Visualization, Writing -- original draft, Writing -- review \& editing.
+
+\section*{Declaration of Competing Interest}
+The authors declare that they have no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\section*{Acknowledgments}
+The authors thank Dr.\ Atif Saeed (FAST-NUCES, Islamabad) for his guidance and critical feedback throughout this research.
+
+\FloatBarrier
+\bibliographystyle{elsarticle-num}
+\bibliography{references}
+
+\end{document}

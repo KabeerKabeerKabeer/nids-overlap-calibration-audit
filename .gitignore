@@ -1,0 +1,63 @@
+# Python & Virtual Environments
+.venv*/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Raw Datasets (see data/README.md)
+data/*
+!data/README.md
+
+# Heavy Binary & Intermediate Run Artifacts
+*.pkl
+*.pickle
+*.npz
+*.npy
+*.joblib
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.parquet
+*.feather
+*.zip
+*.tar.gz
+*.7z
+*.csv.gz
+results_v2/**/fit_*.json
+results_v2/**/donors_*.json
+results_v2/runs/
+results_v2/runs_v21/
+
+# Scratch, Temp & Logs
+tmp/
+logs/
+*.log
+
+# LaTeX Auxiliaries
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.lot
+*.nav
+*.out
+*.snm
+*.synctex.gz
+*.toc
+*.vrb
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

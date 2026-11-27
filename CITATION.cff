@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this audit framework, code, or protocol in your research, please cite it as below."
+title: "Why Do NIDS Overlap Audits Disagree? Disentangling Feature-Vector, Near-Duplicate, and Session Leakage from Operating-Point Calibration Across Flow Benchmarks"
+authors:
+  - family-names: "Ali"
+    given-names: "Kabeer"
+    email: "kabeerali04@outlook.com"
+    affiliation: "National University of Computer and Emerging Sciences (FAST-NUCES), Islamabad, Pakistan"
+  - family-names: "Lone"
+    given-names: "Muneeb"
+    email: "muneeblone0000@gmail.com"
+    affiliation: "National University of Computer and Emerging Sciences (FAST-NUCES), Islamabad, Pakistan"
+version: "2.2.2"
+date-released: "2026-11-28"
+license: "MIT"
+repository-code: "https://github.com/KabeerKabeerKabeer/nids-overlap-calibration-audit"
+keywords:
+  - network intrusion detection
+  - data leakage
+  - feature-vector overlap
+  - operating-point calibration
+  - conformal prediction
+  - CICIDS2017
+  - UNSW-NB15
+  - ToN_IoT

@@ -1,0 +1,4 @@
+- Audits 2.96M flows (2,990 fits) across CICIDS2017, UNSW, ToN_IoT & NetFlow-v3.
+- Zero-contam. host/near-dup overlap inflates ToN_IoT F1 (+2.9 to +6.6 pp median).
+- 10-salt score-threshold split & cluster-t certify +/-0.5 pp CIC17 tree equivalence.
+- Upper-Envelope Mondrian + exact 10% defer cuts all 15/15 FR holdout FPRs <1.0%.
